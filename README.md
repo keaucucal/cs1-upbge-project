@@ -1,20 +1,25 @@
 # 程式設計一小組專案
 
-這個儲存庫收錄 Blender／UPBGE 場景、測試錄影與第 4 至第 8 週會議紀錄。
+這個儲存庫收錄 Blender／UPBGE 場景、模型、開場影片與第 4 至第 8 週會議紀錄。
 
 ## 取得專案
 
-登入有儲存庫存取權的 GitHub 帳號，再用 GitHub CLI 取得會議紀錄與設定：
+使用有儲存庫存取權的 GitHub 帳號下載專案。
 
 ```sh
-gh repo clone keaucucal/cs1-upbge-project
+git clone https://github.com/keaucucal/cs1-upbge-project.git
 cd cs1-upbge-project
 ```
 
-從 [專案資產 Release](https://github.com/keaucucal/cs1-upbge-project/releases/tag/assets-2026-11-09) 下載 `upbge-project-assets.zip`，並解壓縮到 repo 根目錄。場景與錄影透過 Releases 發布。
+從 [2026 年 11 月 16 日專案資產 Release](https://github.com/keaucucal/cs1-upbge-project/releases/tag/assets-2026-11-16) 下載五個 ZIP：`upbge-main-scenes` 包含主場景、模型與開場影片，其餘四個 ZIP 對應各版本素材包。將需要的 ZIP 解壓縮到 repo 根目錄，把 ZIP 裡的 `3D場景/` 合併到同名資料夾。
 
-- `3D場景/` 包含台達與系辦的 Blender 場景。
-- `3D場景/upbge測試/1027/` 包含台達場景的 UPBGE 測試檔，可在 UPBGE 中開啟。
-- 根目錄保留測試錄影與 Google 文件匯出的 `.docx` 會議紀錄。
+使用 UPBGE 0.50 開啟 `3D場景/` 裡要測試的 `.blend` 檔。UPBGE 程式可從 [UPBGE 官網](https://upbge.org/) 取得。
+
+- `3D場景/` 收錄台達、系辦、配電室與實驗室場景，以及鬼、鑰匙、原始模型和開場影片。
+- `3D場景/場景素材包/` 收錄 Horror、Realistic v2、v3 和 v5 各版模型與附帶的匯入腳本。各包的使用說明與模型放在同一資料夾。
+- `scripts/` 收錄台達場景碰撞體和 v5 燈光調整腳本。
+- `docs/` 收錄期末專案提案。第 4 至第 8 週會議紀錄放在根目錄。
+
+2026 年 11 月 9 日的測試場景與錄影仍可從 [專案資產 Release](https://github.com/keaucucal/cs1-upbge-project/releases/tag/assets-2026-11-09) 取得。
 
 工作項目使用 GitHub Issues 追蹤。

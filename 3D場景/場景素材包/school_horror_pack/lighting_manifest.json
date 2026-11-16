@@ -1,0 +1,775 @@
+[
+  {
+    "name": "HORROR_FL_00",
+    "position": [
+      32.18995028940985,
+      5.804029928467495,
+      45.69028125451792
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.84,
+      0.76
+    ],
+    "intensity": 38,
+    "range": 11,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_FL_02",
+    "position": [
+      32.187082319534866,
+      5.80402946116709,
+      35.708091271646076
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.84,
+      0.76
+    ],
+    "intensity": 38,
+    "range": 11,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_FL_03",
+    "position": [
+      32.185807377142794,
+      5.804029833100065,
+      30.798944145408946
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.84,
+      0.76
+    ],
+    "intensity": 38,
+    "range": 11,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_FL_05",
+    "position": [
+      29.643666088005588,
+      5.804030050060967,
+      48.111715255049766
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.84,
+      0.76
+    ],
+    "intensity": 38,
+    "range": 11,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_FL_06",
+    "position": [
+      34.71902728466927,
+      5.804030050060967,
+      48.11880389502886
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.84,
+      0.76
+    ],
+    "intensity": 38,
+    "range": 11,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_FL_08",
+    "position": [
+      27.130966819149624,
+      5.804029792568907,
+      55.58519944952378
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.84,
+      0.76
+    ],
+    "intensity": 38,
+    "range": 11,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_FL_09",
+    "position": [
+      59.93200555239206,
+      5.804030588886944,
+      53.105036793943775
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.84,
+      0.76
+    ],
+    "intensity": 38,
+    "range": 11,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_FL_11",
+    "position": [
+      59.92964735305189,
+      5.804030047676782,
+      48.14590218195544
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      1,
+      0.65,
+      0.32
+    ],
+    "intensity": 22,
+    "range": 11,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_FL_12",
+    "position": [
+      39.79088436517978,
+      5.804030047676782,
+      48.14798047571073
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.84,
+      0.76
+    ],
+    "intensity": 38,
+    "range": 11,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_FL_14",
+    "position": [
+      49.8672370861456,
+      5.804030047676782,
+      48.14579491699021
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.84,
+      0.76
+    ],
+    "intensity": 38,
+    "range": 11,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_FL_15",
+    "position": [
+      54.91597397374671,
+      5.8040304267623135,
+      43.12686013277651
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.84,
+      0.76
+    ],
+    "intensity": 38,
+    "range": 11,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_FL_17",
+    "position": [
+      54.91450852726368,
+      5.804029334805246,
+      33.32195883249967
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.84,
+      0.76
+    ],
+    "intensity": 38,
+    "range": 11,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_FL_18",
+    "position": [
+      54.885449336294464,
+      5.804030019066553,
+      28.33139520049896
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      1,
+      0.65,
+      0.32
+    ],
+    "intensity": 22,
+    "range": 11,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_FL_20",
+    "position": [
+      32.18590391481557,
+      5.804028662464868,
+      38.19232044202249
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.84,
+      0.76
+    ],
+    "intensity": 38,
+    "range": 11,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_FL_21",
+    "position": [
+      54.88314473871419,
+      5.804030464909285,
+      18.37766176321506
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.84,
+      0.76
+    ],
+    "intensity": 38,
+    "range": 11,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_FL_23",
+    "position": [
+      45.09275557299819,
+      5.804030464909285,
+      18.37560334943413
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.84,
+      0.76
+    ],
+    "intensity": 38,
+    "range": 11,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_FL_24",
+    "position": [
+      40.05042802831094,
+      5.804030464909285,
+      18.371784457525216
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.84,
+      0.76
+    ],
+    "intensity": 38,
+    "range": 11,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_Street_00",
+    "position": [
+      19.859998325854566,
+      7.207068326538759,
+      -8.451626150050169
+    ],
+    "direction": null,
+    "type": "point",
+    "color": [
+      1.0,
+      0.61,
+      0.29
+    ],
+    "intensity": 90,
+    "range": 17
+  },
+  {
+    "name": "HORROR_Street_02",
+    "position": [
+      54.859998764246704,
+      7.207068326538759,
+      -8.451626150050169
+    ],
+    "direction": null,
+    "type": "point",
+    "color": [
+      1.0,
+      0.61,
+      0.29
+    ],
+    "intensity": 90,
+    "range": 17
+  },
+  {
+    "name": "HORROR_Street_03",
+    "position": [
+      72.35999837309122,
+      7.207068326538759,
+      -8.451626150050169
+    ],
+    "direction": null,
+    "type": "point",
+    "color": [
+      1.0,
+      0.61,
+      0.29
+    ],
+    "intensity": 90,
+    "range": 17
+  },
+  {
+    "name": "HORROR_Street_05",
+    "position": [
+      79.30596965910556,
+      11.764049416317421,
+      54.48671752259019
+    ],
+    "direction": null,
+    "type": "point",
+    "color": [
+      1.0,
+      0.61,
+      0.29
+    ],
+    "intensity": 90,
+    "range": 17
+  },
+  {
+    "name": "HORROR_Street_06",
+    "position": [
+      79.20145305987919,
+      10.276223827014322,
+      14.14164762359154
+    ],
+    "direction": null,
+    "type": "point",
+    "color": [
+      1.0,
+      0.61,
+      0.29
+    ],
+    "intensity": 90,
+    "range": 17
+  },
+  {
+    "name": "HORROR_Street_08",
+    "position": [
+      79.30596965910556,
+      11.764048805965873,
+      64.02999855928122
+    ],
+    "direction": null,
+    "type": "point",
+    "color": [
+      1.0,
+      0.61,
+      0.29
+    ],
+    "intensity": 90,
+    "range": 17
+  },
+  {
+    "name": "HORROR_Street_09",
+    "position": [
+      6.007861136618376,
+      7.384049266262735,
+      11.290000977888672
+    ],
+    "direction": null,
+    "type": "point",
+    "color": [
+      1.0,
+      0.61,
+      0.29
+    ],
+    "intensity": 90,
+    "range": 17
+  },
+  {
+    "name": "HORROR_Street_11",
+    "position": [
+      6.007861136618376,
+      7.3840492853362205,
+      45.57999899074434
+    ],
+    "direction": null,
+    "type": "point",
+    "color": [
+      1.0,
+      0.61,
+      0.29
+    ],
+    "intensity": 90,
+    "range": 17
+  },
+  {
+    "name": "HORROR_Corridor_00",
+    "position": [
+      32.15,
+      2.72,
+      20.7
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.82,
+      0.72
+    ],
+    "intensity": 35,
+    "range": 10,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_Corridor_01",
+    "position": [
+      32.15,
+      2.72,
+      30.7
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.82,
+      0.72
+    ],
+    "intensity": 35,
+    "range": 10,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_Corridor_02",
+    "position": [
+      32.15,
+      2.72,
+      40.7
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.82,
+      0.72
+    ],
+    "intensity": 35,
+    "range": 10,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_Corridor_03",
+    "position": [
+      39.4,
+      2.72,
+      48.5
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.82,
+      0.72
+    ],
+    "intensity": 35,
+    "range": 10,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_Corridor_04",
+    "position": [
+      49.4,
+      2.72,
+      48.5
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.82,
+      0.72
+    ],
+    "intensity": 35,
+    "range": 10,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_Corridor_05",
+    "position": [
+      59.4,
+      2.72,
+      48.5
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.82,
+      0.72
+    ],
+    "intensity": 35,
+    "range": 10,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_Corridor_06",
+    "position": [
+      44.3,
+      5.6,
+      15.0
+    ],
+    "direction": [
+      0,
+      -1,
+      0
+    ],
+    "type": "spot",
+    "color": [
+      0.65,
+      0.82,
+      0.72
+    ],
+    "intensity": 35,
+    "range": 10,
+    "spot": {
+      "innerConeAngle": 0.38,
+      "outerConeAngle": 1.35
+    }
+  },
+  {
+    "name": "HORROR_Emergency_red",
+    "position": [
+      33.5,
+      5.45,
+      47.5
+    ],
+    "direction": null,
+    "type": "point",
+    "color": [
+      1.0,
+      0.075,
+      0.028
+    ],
+    "intensity": 11,
+    "range": 7
+  },
+  {
+    "name": "HORROR_Moon",
+    "position": [
+      0,
+      35,
+      0
+    ],
+    "direction": [
+      0.45,
+      -0.78,
+      0.4
+    ],
+    "type": "directional",
+    "color": [
+      0.4,
+      0.57,
+      0.8
+    ],
+    "intensity": 1.1
+  }
+]

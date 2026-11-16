@@ -1,0 +1,9 @@
+{
+  "originalTriangleCount": 797048,
+  "retainedTriangleCount": 797048,
+  "maxWorldPositionErrorMeters": 3.8146934002725175e-06,
+  "retainedMeshObjects": 6458,
+  "lights": 12,
+  "geometryPositionsVerified": true,
+  "noParentTransforms": true
+}

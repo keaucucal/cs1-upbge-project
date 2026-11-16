@@ -1,0 +1,22 @@
+{
+  "version": 5,
+  "doorwayCutSourceNodes": [
+    2779,
+    2782,
+    2783,
+    2784
+  ],
+  "lights": 58,
+  "newObjects": [
+    "V5_Middle_Return_Walkway",
+    "V5_Stair_Landing_Seams",
+    "V5_Return_Walkway_Guards",
+    "V5_EXIT_Basement_Entry",
+    "V5_EXIT_Middle_Door",
+    "V5_EXIT_Main",
+    "V5_EXIT_Garage",
+    "V5_Fire_Hose_Cabinet",
+    "V5_Visible_Moon"
+  ],
+  "route": "ground L stairs -> middle door -> return corridor -> basement L stairs"
+}

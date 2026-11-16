@@ -1,5 +1,4 @@
 .DS_Store
-*.blend
 *.blend[0-9]*
 *.mov
 __pycache__/
@@ -8,3 +7,10 @@ __pycache__/
 .env.*
 !.env.example
 .scratch/
+/upbge-0.50-windows-x64/
+Thumbs.db
+
+/3D場景/**/*.blend
+/3D場景/**/*.fbx
+/3D場景/**/*.glb
+/3D場景/**/*.mp4

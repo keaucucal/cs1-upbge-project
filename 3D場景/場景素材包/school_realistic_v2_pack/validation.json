@@ -1,0 +1,12 @@
+{
+  "original_mesh_objects_verified": 6458,
+  "original_triangles_verified": 797048,
+  "maximum_triangle_center_error_meters": 1.2790732636072067e-05,
+  "geometry_match": true,
+  "all_embedded_images_decode": true,
+  "all_buffer_ranges_valid": true,
+  "parent_transforms_removed_after_baking": true,
+  "script_path_regression_cases_passed": 5,
+  "blender_5_compositor_api_checked": true,
+  "blender_runtime_tested": false
+}
