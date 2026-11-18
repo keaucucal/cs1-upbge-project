@@ -1,0 +1,31 @@
+Registering Logic Nodes...
+Registering Bricky Nodes...
+{'FINISHED'}
+sh: color: command not found
+Debug: 1899, 1233
+rcti: : xmin 2, xmax 1900, ymin 123, ymax 1355 (1898x1232)
+
+Blender Game Engine Started
+[Logic Nodes][[36mNOTIFICATION[0m] Building Logic Trees on Startup...
+DURATION_BEGIN natural range= [0.0, 42.120998]
+DURATION_PROGRESS natural 0.128 audio= 0.12797916666666667 video_status= 2
+DURATION_PROGRESS natural 5.011 audio= 4.991979166666667 video_status= 2
+DURATION_PROGRESS natural 10.012 audio= 10.026645833333333 video_status= 2
+DURATION_PROGRESS natural 15.012 audio= 15.018645833333334 video_status= 2
+DURATION_PROGRESS natural 20.012 audio= 20.010645833333335 video_status= 2
+DURATION_PROGRESS natural 25.013 audio= 25.002645833333332 video_status= 2
+DURATION_PROGRESS natural 30.013 audio= 29.994645833333333 video_status= 2
+DURATION_PROGRESS natural 35.013 audio= 35.0293125 video_status= 2
+DURATION_PROGRESS natural 40.014 audio= 40.0213125 video_status= 2
+DURATION_DONE {"stage": "natural", "elapsed_seconds": 42.147121917, "completion_transitions": 1, "closed": true, "audio_status_after_close": false, "video_status_after_close": 3, "source_stopped_constant": 3, "repeated_close_succeeded": true}
+DURATION_BEGIN skip range= [0.0, 42.120998]
+DURATION_PROGRESS skip 0.069 audio= 0.042666666666666665 video_status= 2
+DURATION_DONE {"stage": "skip", "elapsed_seconds": 0.8690484580000017, "completion_transitions": 1, "closed": true, "audio_status_after_close": false, "video_status_after_close": 3, "source_stopped_constant": 3, "repeated_close_succeeded": true}
+DURATION_ALL_PASS
+Blender Game Engine Finished
+00:44.911  blend            | Saved session recovery to "/var/folders/cm/_x76xqj53dj9grg39chh8tlr0000gn/T/quit.blend"
+sh: color: command not found
+Unregistering Logic Nodes...
+[Logic Nodes][[93mDEBUG[0m] Removing Game Start Compile handler...
+
+Blender quit

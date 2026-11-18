@@ -1,0 +1,24 @@
+{
+  "checks": [
+    {
+      "stage": "natural",
+      "elapsed_seconds": 42.147121917,
+      "completion_transitions": 1,
+      "closed": true,
+      "audio_status_after_close": false,
+      "video_status_after_close": 3,
+      "source_stopped_constant": 3,
+      "repeated_close_succeeded": true
+    },
+    {
+      "stage": "skip",
+      "elapsed_seconds": 0.8690484580000017,
+      "completion_transitions": 1,
+      "closed": true,
+      "audio_status_after_close": false,
+      "video_status_after_close": 3,
+      "source_stopped_constant": 3,
+      "repeated_close_succeeded": true
+    }
+  ]
+}
