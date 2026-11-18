@@ -13,6 +13,8 @@ cd cs1-upbge-project
 
 從 [2026 年 11 月 16 日專案資產 Release](https://github.com/keaucucal/cs1-upbge-project/releases/tag/assets-2026-11-16) 下載五個 ZIP：`upbge-main-scenes` 包含主場景、模型與開場影片，其餘四個 ZIP 對應各版本素材包。將需要的 ZIP 解壓縮到 repo 根目錄，把 ZIP 裡的 `3D場景/` 合併到同名資料夾。
 
+2026 年 11 月 18 日更新的 [開場影片.mp4](https://github.com/keaucucal/cs1-upbge-project/releases/download/untagged-4304d4acdc37d14a4026/default.mp4) 請另外下載，放到 `3D場景/開場影片.mp4`，覆蓋 ZIP 中的舊版影片。
+
 使用 UPBGE 0.50 開啟 `3D場景/` 裡要測試的 `.blend` 檔。UPBGE 程式可從 [UPBGE 官網](https://upbge.org/) 取得。
 
 - `3D場景/` 收錄台達、系辦、配電室與實驗室場景，以及鬼、鑰匙、原始模型和開場影片。
