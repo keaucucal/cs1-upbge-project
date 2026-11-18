@@ -3,6 +3,8 @@
 from pathlib import Path
 
 import bpy
+import sys
+import os
 
 
 HERE = Path(__file__).resolve().parent
@@ -28,6 +30,8 @@ def gate_controls(text_name, update_signature, prepare=""):
 
 
 def build():
+    sys.path.insert(0, str(HERE))
+    import build_escape
     if Path(bpy.data.filepath).resolve() != SOURCE:
         raise RuntimeError("Open the original UPBGE test scene before building the UI copy")
 
@@ -41,8 +45,12 @@ def build():
     image.use_fake_user = True
     image.pack()
 
-    script = bpy.data.texts.load(str(HERE / "round_ui.py"))
-    script.use_fake_user = True
+    for name in ('round_ui.py', 'escape_flow.py', 'escape_runtime.py', 'intro.py'):
+        path = HERE / name
+        if path.exists():
+            script = bpy.data.texts.load(str(path))
+            script.use_fake_user = True
+    build_escape.build(HERE.parent / '3d建模')
 
     ui = bpy.data.objects.new("Delta Round UI", None)
     scene.collection.objects.link(ui)
@@ -50,6 +58,9 @@ def build():
         result = bpy.ops.logic.python_component_register(component_name="round_ui.RoundUI")
     if result != {"FINISHED"} or not ui.game.components:
         raise RuntimeError("Could not register the UI component")
+
+    build_escape.property_value(ui, 'intro_movie', '//' + os.path.relpath(HERE.parent / 'assets/opening.mp4', OUTPUT.parent))
+    build_escape.property_value(ui, 'escape_font', '/System/Library/Fonts/STHeiti Light.ttc')
 
     gate_controls("character_controller_basic.py", "    def update(self):\n")
     gate_controls(
@@ -72,4 +83,4 @@ def build():
 
 
 if __name__ == "__main__":
-    bpy.app.timers.register(build, first_interval=0.1)
+    build()
