@@ -183,7 +183,7 @@ def create_or_update_hollow_circle_reticle(camera_obj):
 
 
 def remove_unused_material_slots(obj):
-    """移除網格上沒有任何面使用的空材質槽，消除 UPBGE 啟動時的 empty render 效能警告。"""
+    """移除網格上沒有任何面使用的空材質槽，同時保留所有使用中材質的正確對應。"""
     if obj is None or obj.type != 'MESH' or obj.data is None:
         return
     mesh = obj.data
@@ -192,14 +192,14 @@ def remove_unused_material_slots(obj):
     if not mesh.polygons:
         mesh.materials.clear()
         return
-    used_indices = {p.material_index for p in mesh.polygons}
+    orig_indices = [p.material_index for p in mesh.polygons]
+    used_indices = sorted(set(orig_indices))
     if len(used_indices) == len(mesh.materials):
         return
-    # 重建只包含實際使用材質的列表並重新映射 material_index
     old_mats = list(mesh.materials)
     new_mats = []
     remap = {}
-    for idx in sorted(used_indices):
+    for idx in used_indices:
         if 0 <= idx < len(old_mats) and old_mats[idx] is not None:
             remap[idx] = len(new_mats)
             new_mats.append(old_mats[idx])
@@ -208,8 +208,8 @@ def remove_unused_material_slots(obj):
     mesh.materials.clear()
     for m in new_mats:
         mesh.materials.append(m)
-    for p in mesh.polygons:
-        p.material_index = remap.get(p.material_index, 0)
+    for p, old_idx in zip(mesh.polygons, orig_indices):
+        p.material_index = remap.get(old_idx, 0)
 
 
 def deduplicate_images_and_materials():
@@ -268,6 +268,69 @@ def decimate_object_mesh(obj, ratio, min_faces_to_decimate=2500):
 def optimize_scene_and_fix_collisions(scene):
     """清理無用物件、修復廢車與全場靜態碰撞、並優化場景燈光與材質。"""
     protected_names = {"player", "Ghost", "Navmesh", "Reticle_UI", "player_camera_firstperson", "平面"}
+
+    # 0. 若為尚未刪減室外/高樓層物件的場景，執行物件清理與非接觸物 NO_COLLISION 設定
+    chairs = sorted(
+        [o for o in scene.objects if o.type == 'MESH' and 'school_chair' in o.name.lower()],
+        key=lambda o: o.name
+    )
+    chairs_to_delete = {o.name for i, o in enumerate(chairs) if i % 5 != 0} if len(chairs) > 20 else set()
+    chairs_to_keep = {o.name for i, o in enumerate(chairs) if i % 5 == 0} if len(chairs) > 20 else {o.name for o in chairs}
+
+    to_remove = []
+    for obj in list(scene.objects):
+        if obj.name in protected_names:
+            continue
+        low = obj.name.lower()
+        if obj.type == 'LIGHT':
+            if 'street' in low or obj.name == "Light":
+                to_remove.append(obj)
+            continue
+        if obj.type != 'MESH' or obj.data is None:
+            continue
+        if low.startswith("decoration_plant") or low.startswith("v3_wreck_car"):
+            continue
+        if obj.name in chairs_to_delete:
+            to_remove.append(obj)
+            continue
+        if obj.name in chairs_to_keep:
+            obj.game.physics_type = 'NO_COLLISION'
+            continue
+        if any(tok in low for tok in ("bike", "bicycle", "tree", "bush", "grass", "sidewalk", "street")):
+            to_remove.append(obj)
+            continue
+        mw = obj.matrix_world
+        world_corners = [mw @ Vector(b) for b in obj.bound_box]
+        xs = [p.x for p in world_corners]
+        ys = [p.y for p in world_corners]
+        zs = [p.z for p in world_corners]
+        if min(zs) >= 6.45 or max(xs) < 15.0 or min(xs) > 69.0 or max(ys) < -63.0 or min(ys) > 0.0:
+            to_remove.append(obj)
+            continue
+
+    for obj in to_remove:
+        data = obj.data
+        bpy.data.objects.remove(obj, do_unlink=True)
+        if data and data.users == 0:
+            if isinstance(data, bpy.types.Mesh):
+                bpy.data.meshes.remove(data)
+            elif isinstance(data, bpy.types.Light):
+                bpy.data.lights.remove(data)
+
+    for obj in list(scene.objects):
+        if obj.type != 'MESH' or obj.data is None or obj.name in protected_names:
+            continue
+        low = obj.name.lower()
+        if low.startswith("decoration_plant") or low.startswith("v3_wreck_car"):
+            continue
+        mw = obj.matrix_world
+        min_z = min((mw @ Vector(b)).z for b in obj.bound_box)
+        if (min_z >= 4.45 or
+            any(tok in low for tok in (
+                "ceiling", "fluorescent", "v5_exit_", "walldressing",
+                "blackboard", "board01", "school_chair"
+            ))) and obj.name != "SM_Bld_Ceiling_01__358_":
+            obj.game.physics_type = 'NO_COLLISION'
 
     # 1. 地下室 4 台廢車：減面 (若尚未減面) 並強制使用精確網格碰撞 (use_collision_bounds = False)
     #    修正先前因原點位於 (0.68, -0.38, 0.32) 導致 BOX 碰撞盒偏離車體 40 公尺、玩家與視線穿車的 Bug
