@@ -25,3 +25,13 @@ cd cs1-upbge-project
 2026 年 11 月 9 日的測試場景與錄影仍可從 [專案資產 Release](https://github.com/keaucucal/cs1-upbge-project/releases/tag/assets-2026-11-09) 取得。
 
 工作項目使用 GitHub Issues 追蹤。
+
+## 試玩開場與結果 UI
+
+用 UPBGE 0.50 開啟 `3D場景/upbge測試/1027/台達場景UPBGE介面測試.blend`。把游標移到 3D 視窗後按 `P`，即可進入主選單。選單按鈕可用滑鼠點擊，`Enter` 會執行該畫面的主要操作。
+
+- 進場後可用 `WASD` 移動、滑鼠轉向、空白鍵跳躍。
+- 進場後按 `F6` 模擬逃脫成功，按 `F7` 模擬逃脫失敗。失敗畫面可重試或回主選單。
+- 任務、出口及鬼的事件可以呼叫 `round_ui.finish_round(scene, outcome)`，其中 `outcome` 為 `round_ui.SUCCESS` 或 `round_ui.FAILURE`。接好後可在 `Delta Round UI` 元件關閉開發快捷鍵。
+
+場景副本依照專案的資產慣例放在本機。若需重新產生，在已下載原始測試場景的 repo 根目錄，以 UPBGE 編輯器執行 `<UPBGE 執行檔> "3D場景/upbge測試/1027/台達場景UPBGE測試.blend" --python game_ui/build_scene.py`。

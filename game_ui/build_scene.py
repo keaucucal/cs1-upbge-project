@@ -1,0 +1,75 @@
+"""Run from UPBGE with the original test scene open to build the UI copy."""
+
+from pathlib import Path
+
+import bpy
+
+
+HERE = Path(__file__).resolve().parent
+SCENES = HERE.parent / "3D場景/upbge測試/1027"
+SOURCE = SCENES / "台達場景UPBGE測試.blend"
+OUTPUT = SCENES / "台達場景UPBGE介面測試.blend"
+
+
+def gate_controls(text_name, update_signature, prepare=""):
+    text = bpy.data.texts[text_name]
+    source = text.as_string().replace("import bge\n", "import bge\nimport round_ui\n", 1)
+    if source.count(update_signature) != 1:
+        raise RuntimeError(f"Could not locate update() in {text_name}")
+    source = source.replace(
+        update_signature,
+        update_signature
+        + "        if not round_ui.is_playing(bge.logic.getCurrentScene()):\n"
+        + "            return\n"
+        + prepare,
+    )
+    text.clear()
+    text.write(source)
+
+
+def build():
+    if Path(bpy.data.filepath).resolve() != SOURCE:
+        raise RuntimeError("Open the original UPBGE test scene before building the UI copy")
+
+    scene = bpy.context.scene
+    scene.objects["球體"]
+    scene.objects["REAL_Camera_Exterior"]
+    scene.objects["REAL_Camera_Courtyard"]
+
+    image = bpy.data.images.load(str(HERE / "labels.png"))
+    image.name = "Delta UI Labels"
+    image.use_fake_user = True
+    image.pack()
+
+    script = bpy.data.texts.load(str(HERE / "round_ui.py"))
+    script.use_fake_user = True
+
+    ui = bpy.data.objects.new("Delta Round UI", None)
+    scene.collection.objects.link(ui)
+    with bpy.context.temp_override(object=ui, active_object=ui):
+        result = bpy.ops.logic.python_component_register(component_name="round_ui.RoundUI")
+    if result != {"FINISHED"} or not ui.game.components:
+        raise RuntimeError("Could not register the UI component")
+
+    gate_controls("character_controller_basic.py", "    def update(self):\n")
+    gate_controls(
+        "character_controller_first_person_camera.py",
+        '    def update(self):\n        """Update Function"""\n',
+        # Warping the cursor can leave the menu's mouse position cached.
+        '        position = tuple(bge.logic.mouse.position)\n'
+        '        previous = getattr(self, "ui_mouse_position", None)\n'
+        '        self.ui_mouse_position = position\n'
+        '        if previous is None:\n'
+        '            round_ui.center_mouse()\n'
+        '        if previous is None or position == previous:\n'
+        '            return\n',
+    )
+    # Keep embedded scripts self-contained when UPBGE's auto-reload is enabled.
+    for text in bpy.data.texts:
+        text.filepath = ""
+    scene.game_settings.show_mouse = True
+    bpy.ops.wm.save_as_mainfile(filepath=str(OUTPUT), compress=True)
+
+
+if __name__ == "__main__":
+    bpy.app.timers.register(build, first_interval=0.1)
