@@ -124,13 +124,36 @@ def build_lab(asset_root):
 
 
 def build_intro_surface():
-    obj = block('Delta Intro Surface', (0, 0, -100), (1, .01, 1), physics='NO_COLLISION')
-    mat = obj.data.materials[0]
+    # Native textured quad avoids VideoFFmpeg GPUTexture proxy bugs in 0.50.
+    mesh = bpy.data.meshes.new('Delta Intro Quad')
+    mesh.from_pydata([(-8, 0, -4.5), (8, 0, -4.5), (8, 0, 4.5), (-8, 0, 4.5)], [], [(0, 1, 2, 3)])
+    mesh.uv_layers.new()
+    for uv, coord in zip(mesh.uv_layers.active.data, [(0, 0), (1, 0), (1, 1), (0, 1)]):
+        uv.uv = coord
+    obj = bpy.data.objects.new('Delta Intro Surface', mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    obj.location.z = -100
+    obj.game.physics_type = 'NO_COLLISION'
+    mat = bpy.data.materials.new('Delta Intro Movie')
     mat.use_nodes = True
+    mat.node_tree.nodes.clear()
     node = mat.node_tree.nodes.new('ShaderNodeTexImage')
     node.name = 'Delta Intro Image'
     node.image = bpy.data.images.new('Delta Intro Placeholder', width=2, height=2)
     node.image.pack()
+    emission = mat.node_tree.nodes.new('ShaderNodeEmission')
+    output = mat.node_tree.nodes.new('ShaderNodeOutputMaterial')
+    mat.node_tree.links.new(node.outputs['Color'], emission.inputs['Color'])
+    mat.node_tree.links.new(emission.outputs[0], output.inputs['Surface'])
+    obj.data.materials.append(mat)
+    camera_data = bpy.data.cameras.new('Delta Intro Camera')
+    camera_data.type = 'ORTHO'
+    camera_data.ortho_scale = 16
+    camera_data.sensor_fit = 'HORIZONTAL'
+    camera = bpy.data.objects.new('Delta Intro Camera', camera_data)
+    bpy.context.scene.collection.objects.link(camera)
+    camera.location = (0, -2, -100)
+    camera.rotation_euler = (1.57079632679, 0, 0)
     return obj
 
 
