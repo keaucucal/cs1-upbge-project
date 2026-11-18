@@ -42,15 +42,15 @@ def import_room(path, room, offset):
     with bpy.data.libraries.load(str(path), link=False) as (source, destination):
         destination.objects = source.objects
     objects = [o for o in destination.objects if o and o.type in ('MESH', 'LIGHT')]
+    worlds = {obj: obj.matrix_world.copy() for obj in objects}
     for obj in objects:
-        world = obj.matrix_world.copy()
+        world = worlds[obj]
         obj.parent = None
         obj.matrix_world = world
         obj.location += Vector(offset)
         bpy.context.scene.collection.objects.link(obj)
         original = obj.name
         obj.name = room + '::' + original
-        property_value(obj, 'escape_room', room)
         # Material detail should not create hundreds of tiny collision obstacles.
         if obj.type == 'MESH':
             obj.game.physics_type = 'STATIC' if min(obj.dimensions) > .04 else 'NO_COLLISION'
@@ -79,6 +79,24 @@ def build_office(asset_root):
     return objects
 
 
+def build_power(asset_root):
+    # Identical geometry to digit-2 variant; this revision has flicker-tube materials.
+    objects = import_room(asset_root / '遊戲場景二配電室.blend', 'power', (160, 0, 0))
+    target(objects['Steel entrance door'], 'room_return', 'power')
+    panel = target(objects['Closed switchboard door'], 'power_panel', 'power')
+    # The thin cabinet door must remain ray selectable despite decorative filtering.
+    panel.game.physics_type = 'STATIC'
+    panel.game.collision_bounds_type = 'TRIANGLE_MESH'
+    marker('power_inside', (158.8, .85, .7))
+    marker('power_door_outside', (42, -16, 3.7))
+    door = block('Power room entrance', (42.5, -14, 4.2), (1.25, .15, 2.3), (.22, .25, .29, 1))
+    target(door, 'power_door', 'delta')
+    indicator = block('Power restored indicator', (158.38, 2.25, 1.5), (.035, .15, .08),
+                      (.1, .8, .15, 1), physics='NO_COLLISION')
+    property_value(indicator, 'escape_power_indicator', 'on')
+    return objects
+
+
 def build_intro_surface():
     obj = block('Delta Intro Surface', (0, 0, -100), (1, .01, 1), physics='NO_COLLISION')
     mat = obj.data.materials[0]
@@ -92,4 +110,5 @@ def build_intro_surface():
 
 def build(asset_root):
     build_office(Path(asset_root))
+    build_power(Path(asset_root))
     build_intro_surface()
