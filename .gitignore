@@ -14,3 +14,7 @@ Thumbs.db
 /3D場景/**/*.fbx
 /3D場景/**/*.glb
 /3D場景/**/*.mp4
+
+# Reproducible downloaded opening movie (scripts/fetch_opening.py).
+/assets/*.mp4
+/assets/*.download

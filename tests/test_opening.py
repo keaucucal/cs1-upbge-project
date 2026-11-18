@@ -1,0 +1,164 @@
+"""Round behavior exercised with only UPBGE/audio/time boundaries replaced."""
+import importlib
+import sys
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'game_ui'))
+
+
+class Input:
+    activated = False
+    active = False
+
+
+class Vector:
+    def copy(self): return self
+    def __sub__(self, other): return self
+    def __mul__(self, other): return self
+
+
+class GameObject(dict):
+    worldPosition = Vector()
+    worldOrientation = types.SimpleNamespace(col=[Vector(), Vector(), Vector()])
+    def setVisible(self, *args): pass
+    def rayCast(self, *args): return (None, None, None)
+    def suspendPhysics(self): pass
+    def restorePhysics(self): pass
+
+
+class Objects(dict):
+    def __iter__(self): return iter(self.values())
+
+
+class Player(GameObject):
+    suspended = False
+    def suspendPhysics(self): self.suspended = True
+    def restorePhysics(self): self.suspended = False
+
+
+class Video:
+    status = 2
+    range = (0, 42.1)
+    size = (1920, 1080)
+    valid = True
+    def __init__(self, path): self.path = path
+    def play(self): self.status = 2; return True
+    def stop(self): self.status = 3
+
+
+class Texture:
+    gpuTexture = object()
+    def __init__(self, *args): pass
+    def refresh(self, *args): pass
+    def close(self): pass
+
+
+class Audio:
+    position = 0.0
+    status = 1
+    def stop(self): self.status = 0
+
+
+class OpeningRound(unittest.TestCase):
+    def setUp(self):
+        self.clock = 0
+        self.player = Player()
+        self.owner = {}
+        self.scene = types.SimpleNamespace(objects=Objects({'球體': self.player,
+            'Delta Round UI': self.owner, 'REAL_Camera_Courtyard': GameObject(),
+            'REAL_Camera_Exterior': GameObject(), 'Delta Intro Surface': GameObject(),
+            'Delta Intro Camera': GameObject(),
+            'delta_start': GameObject()}),
+            post_draw=[], restart=lambda: None)
+        self.keys = {k: Input() for k in ('space', 'enter', 'f6', 'f7', 'escape')}
+        self.audio = Audio()
+        self.bge = types.SimpleNamespace(
+            types=types.SimpleNamespace(KX_PythonComponent=object),
+            events=types.SimpleNamespace(SPACEKEY='space', ENTERKEY='enter',
+                F6KEY='f6', F7KEY='f7', ESCKEY='escape', LEFTMOUSE='left'),
+            logic=types.SimpleNamespace(globalDict={}, getCurrentScene=lambda: self.scene,
+                getRealTime=lambda: self.clock, keyboard=types.SimpleNamespace(inputs=self.keys),
+                mouse=types.SimpleNamespace(position=(0, 0), inputs={'left': Input()}),
+                expandPath=lambda p: str(Path(__file__).resolve().parents[1] / 'assets/opening.mp4')),
+            render=types.SimpleNamespace(showMouse=lambda v: None, setMousePosition=lambda *v: None,
+                getWindowWidth=lambda: 1280, getWindowHeight=lambda: 720),
+            texture=types.SimpleNamespace(VideoFFmpeg=Video, Texture=Texture,
+                SOURCE_ERROR=-1, SOURCE_EMPTY=0, SOURCE_STOPPED=3))
+        self.modules = patch.dict(sys.modules, {'bge': self.bge,
+            'mathutils': types.SimpleNamespace(Euler=lambda xyz: types.SimpleNamespace(to_matrix=lambda: xyz)),
+            'aud': types.SimpleNamespace(Device=lambda: types.SimpleNamespace(play=lambda s: self.audio),
+                                         Sound=lambda path: object())})
+        self.modules.start()
+        self.file_exists = patch("pathlib.Path.is_file", return_value=True)
+        self.file_exists.start()
+        import intro
+        import round_ui
+        importlib.reload(intro)
+        self.ui_module = importlib.reload(round_ui)
+        self.ui = self.ui_module.RoundUI()
+        self.ui.object = self.owner
+        self.ui.start({'Development shortcuts': False})
+
+    def tearDown(self):
+        self.file_exists.stop()
+        self.modules.stop()
+
+    def test_start_plays_intro_then_completes_once_and_restores_movement(self):
+        self.ui.activate('start')
+        self.assertEqual(self.owner['round_phase'], 'intro')
+        self.assertTrue(self.player.suspended)
+        self.clock = 43
+        self.audio.position = 43
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'playing')
+        self.assertFalse(self.player.suspended)
+        self.assertEqual(self.audio.status, 0)
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'playing')
+
+    def test_space_requires_continuous_hold_and_then_restores_controls(self):
+        self.ui.activate('start')
+        self.keys['space'].active = True
+        self.ui.update()
+        self.clock = 0.5
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'intro')
+        self.keys['space'].active = False
+        self.ui.update()
+        self.clock = 1.0
+        self.keys['space'].active = True
+        self.ui.update()
+        self.clock = 1.5
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'intro')
+        self.clock = 1.9
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'playing')
+        self.assertFalse(self.player.suspended)
+        self.assertEqual(self.audio.status, 0)
+
+    def test_retry_skips_intro_but_menu_restart_replays_it(self):
+        self.bge.logic.globalDict['delta_round_ui_retry'] = True
+        self.ui.start({'Development shortcuts': False})
+        self.assertEqual(self.owner['round_phase'], 'playing')
+        self.assertFalse(self.player.suspended)
+        self.ui.start({'Development shortcuts': False})
+        self.assertEqual(self.owner['round_phase'], 'title')
+        self.ui.activate('start')
+        self.assertEqual(self.owner['round_phase'], 'intro')
+
+    def test_missing_movie_is_visible_error_and_never_silently_starts_play(self):
+        self.file_exists.stop()
+        self.bge.logic.expandPath = lambda p: '/missing/opening.mp4'
+        self.ui.activate('start')
+        self.assertIn('Opening movie missing', self.ui.intro_error)
+        self.clock = 100
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'intro')
+        self.assertTrue(self.player.suspended)
+
+
+if __name__ == '__main__': unittest.main()
