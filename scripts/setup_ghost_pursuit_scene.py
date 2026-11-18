@@ -342,11 +342,16 @@ def optimize_scene_and_fix_collisions(scene):
             car.game.use_collision_bounds = False
             remove_unused_material_slots(car)
 
-    # 2. 一樓 10 盆裝飾植物：減面並使用精確網格碰撞 (use_collision_bounds = False)
+    # 2. 一樓 10 盆裝飾植物與花盆 (Decoration_Plant_* & Decoration_Vase_*)：
+    #    減面並設為 NO_COLLISION (僅保留視覺與貼圖，沒有實體碰撞，讓玩家、鬼與視線射線皆可直接穿過)
     for obj in list(scene.objects):
-        if obj.type == 'MESH' and obj.name.lower().startswith("decoration_plant"):
+        if obj.type == 'MESH' and (
+            obj.name.lower().startswith("decoration_plant") or
+            obj.name.lower().startswith("decoration_vase")
+        ):
             decimate_object_mesh(obj, ratio=0.12, min_faces_to_decimate=2000)
-            obj.game.physics_type = 'STATIC'
+            obj.game.physics_type = 'NO_COLLISION'
+            obj.game.use_actor = False
             obj.game.use_collision_bounds = False
             remove_unused_material_slots(obj)
 
