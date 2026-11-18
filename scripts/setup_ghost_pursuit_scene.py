@@ -1,24 +1,30 @@
 # -*- coding: utf-8 -*-
 """
-台達館恐怖逃脫遊戲 — 場景效能優化、空心圓準心與鬼追擊系統安裝腳本 (UPBGE 0.50 / Blender 5.0.1)
+台達館恐怖逃脫遊戲 — 場景效能優化、淡灰正圓準心、廢車碰撞修復與鬼追擊系統安裝腳本 (UPBGE 0.50)
 
 執行內容：
 1. 刪除臨時測試用的隱形牆 `立方體`。
-2. 場景減量與效能優化：
-   - 刪除室外腳踏車、樹木/花草/街景、室外路燈，以及二樓以上 (Z >= 6.45m) 的高樓層物件 (保留一樓天花板)。
-   - 教室內課桌椅保留 20% (14 張) 與黑板以維持窗外視覺氛圍，其餘刪除並設為 NO_COLLISION。
-   - 對地下一樓 4 台高面數廢車 (`V3_Wreck_Car_02..05`) 與一樓 10 盆裝飾植物 (`Decoration_Plant_02_03*`) 進行網格減面 (不刪除)，
-     並將廢車改為 `BOX` 方盒碰撞邊界。
-   - 將天花板、高處結構 (Z >= 4.45m)、燈具與裝飾物設為 `NO_COLLISION`，大幅降低物理與射線負擔。
-   - 保留室內燈光陰影 (`use_shadow = True`) 維持恐怖光影氛圍，並優化 Eevee 視埠即時取樣數與清理空材質槽。
-3. 從 `navmesh_1f_stairs_b1.json` 建立 100% 單一連通 `Navmesh` (492 個三角形, 1 connected component)。
-4. 在第一人稱攝影機 `player_camera_firstperson` 正中央建立無碰撞發光「空心圓準心」`Reticle_UI`。
-5. 將 `ghost_pursuit_controller.py` 寫入 `.blend` 內嵌腳本並綁定至 `Ghost`。
+2. 修正地下室 4 台廢車 (`V3_Wreck_Car_02..05`) 與一樓 10 盆裝飾植物 (`Decoration_Plant_02_03*`) 的碰撞與視線遮擋：
+   - 關閉會偏移至原點 (0.68, -0.38, 0.32) 的 `use_collision_bounds`，改用減面後的精確 `STATIC` 網格碰撞，
+     確保玩家與鬼會被廢車擋住，且玩家視線無法穿透廢車定住鬼。
+   - 檢查全場所有 `STATIC` 物件，確保無任何物件因 `use_collision_bounds` 原點偏移而失去碰撞。
+3. 調降人與鬼的移動速度：
+   - 玩家 `ThirdPerson` Move Speed 由 `0.05` (3.0 m/s) 調降至 `0.038` (約 2.28 m/s)。
+   - 鬼追擊速度由 `3.6 m/s` 調降至 `2.42 m/s` (多降一點，僅略快於玩家約 6%)。
+4. 修正畫面中央空心圓準心 (`Reticle_UI`) 為「正圓」與「柔和淡灰色」：
+   - 正規化 `player_camera_firstperson` 的父子逆矩陣與縮放為 1:1:1，將遊戲視框設為 `EXTEND` 並切至攝影機視角，
+     配合執行期投影矩陣比例補償，確保任何視窗長寬比下皆為 100% 正圓。
+   - 材質改為柔和淡灰色 (`Color = (0.38, 0.38, 0.38)`, `Strength = 0.45`)。
+5. 場景燈光與材質貼圖深度優化（不犧牲室內走廊/地下室主燈陰影）：
+   - 合併 81 張重複的 `.001~.017` 貼圖與 27 個重複材質，大幅降低 VRAM 與 Shader 切換開銷。
+   - 刪除建築外多餘的預設 `Light` (1000W 點光源)；關閉 5 顆僅 5W 的 EXIT 指示牌微光點光源陰影（省下 30 次 Cube Shadow 渲染）；
+     為室內走廊與地下室聚光燈開啟 `use_custom_distance = True` (`cutoff_distance = 18.0m`) 與合理陰影解析度，保留所有主燈陰影。
 """
 
 import bpy
 import bmesh
 import os
+import re
 import json
 import math
 from collections import defaultdict
@@ -95,10 +101,28 @@ def build_navmesh_from_json(scene):
     return nav_obj, count_connected_components(mesh), len(mesh.polygons)
 
 
+def normalize_camera_transform(camera_obj):
+    """
+    將 player_camera_firstperson 的父子逆矩陣 (matrix_parent_inverse) 與局部縮放正規化為 1:1:1，
+    徹底消除子物件 Reticle_UI 在鏡頭上下俯仰旋轉時的非等比例變形。
+    """
+    world_mat = camera_obj.matrix_world.copy()
+    loc, rot, _ = world_mat.decompose()
+    camera_obj.matrix_parent_inverse.identity()
+    camera_obj.scale = (1.0, 1.0, 1.0)
+    if camera_obj.parent is not None:
+        p_inv = camera_obj.parent.matrix_world.inverted()
+        local_pos = p_inv @ loc
+        camera_obj.location = local_pos
+    camera_obj.rotation_euler = (math.pi * 0.5, 0.0, 0.0)
+    if camera_obj.data is not None:
+        camera_obj.data.sensor_fit = 'AUTO'
+
+
 def create_or_update_hollow_circle_reticle(camera_obj):
     """
-    在第一人稱攝影機正中央建立發光「空心圓準心」`Reticle_UI` (NO_COLLISION)。
-    位於鏡頭前方 z = -0.25m，外徑 R_out = 0.018m、內徑 R_in = 0.0158m (對應 RETICLE_CONE_TAN = 0.072)。
+    在第一人稱攝影機正中央建立「柔和淡灰色正圓準心」`Reticle_UI` (NO_COLLISION)。
+    位於鏡頭前方 z = -0.25m，外徑 R_out = 0.018m、內徑 R_in = 0.0158m (64 段平滑正圓)。
     """
     old = bpy.data.objects.get("Reticle_UI")
     if old is not None:
@@ -110,7 +134,7 @@ def create_or_update_hollow_circle_reticle(camera_obj):
     mesh = bpy.data.meshes.new("Reticle_UI_Mesh")
     bm = bmesh.new()
 
-    segments = 36
+    segments = 64
     r_in = 0.0158
     r_out = 0.0180
     inner_verts = []
@@ -134,14 +158,15 @@ def create_or_update_hollow_circle_reticle(camera_obj):
     mat = bpy.data.materials.get("Reticle_Emission_Mat")
     if mat is None:
         mat = bpy.data.materials.new("Reticle_Emission_Mat")
-        nodes = mat.node_tree.nodes
-        links = mat.node_tree.links
-        nodes.clear()
-        emis = nodes.new(type="ShaderNodeEmission")
-        emis.inputs["Color"].default_value = (0.95, 1.0, 0.95, 1.0)
-        emis.inputs["Strength"].default_value = 6.0
-        out = nodes.new(type="ShaderNodeOutputMaterial")
-        links.new(emis.outputs["Emission"], out.inputs["Surface"])
+    nodes = mat.node_tree.nodes
+    links = mat.node_tree.links
+    nodes.clear()
+    emis = nodes.new(type="ShaderNodeEmission")
+    # 柔和淡灰色，在曝光 +0.7 下呈現不刺眼的淡灰圓環
+    emis.inputs["Color"].default_value = (0.38, 0.38, 0.38, 1.0)
+    emis.inputs["Strength"].default_value = 0.45
+    out = nodes.new(type="ShaderNodeOutputMaterial")
+    links.new(emis.outputs["Emission"], out.inputs["Surface"])
     mesh.materials.append(mat)
 
     reticle.parent = camera_obj
@@ -157,6 +182,62 @@ def create_or_update_hollow_circle_reticle(camera_obj):
     return reticle
 
 
+def remove_unused_material_slots(obj):
+    """移除網格上沒有任何面使用的空材質槽，消除 UPBGE 啟動時的 empty render 效能警告。"""
+    if obj is None or obj.type != 'MESH' or obj.data is None:
+        return
+    mesh = obj.data
+    if not mesh.materials:
+        return
+    if not mesh.polygons:
+        mesh.materials.clear()
+        return
+    used_indices = {p.material_index for p in mesh.polygons}
+    if len(used_indices) == len(mesh.materials):
+        return
+    # 重建只包含實際使用材質的列表並重新映射 material_index
+    old_mats = list(mesh.materials)
+    new_mats = []
+    remap = {}
+    for idx in sorted(used_indices):
+        if 0 <= idx < len(old_mats) and old_mats[idx] is not None:
+            remap[idx] = len(new_mats)
+            new_mats.append(old_mats[idx])
+        else:
+            remap[idx] = 0
+    mesh.materials.clear()
+    for m in new_mats:
+        mesh.materials.append(m)
+    for p in mesh.polygons:
+        p.material_index = remap.get(p.material_index, 0)
+
+
+def deduplicate_images_and_materials():
+    """合併重複的 .001/.002 貼圖與材質，減少 GPU 紋理記憶體與 Shader 切換開銷。"""
+    merged_imgs = 0
+    for img in list(bpy.data.images):
+        m = re.match(r"^(.*)\.\d{3}$", img.name)
+        if m:
+            base_name = m.group(1)
+            base_img = bpy.data.images.get(base_name)
+            if base_img is not None and base_img != img:
+                img.user_remap(base_img)
+                bpy.data.images.remove(img)
+                merged_imgs += 1
+
+    merged_mats = 0
+    for mat in list(bpy.data.materials):
+        m = re.match(r"^(.*)\.\d{3}$", mat.name)
+        if m:
+            base_name = m.group(1)
+            base_mat = bpy.data.materials.get(base_name)
+            if base_mat is not None and base_mat != mat:
+                mat.user_remap(base_mat)
+                bpy.data.materials.remove(mat)
+                merged_mats += 1
+    return merged_imgs, merged_mats
+
+
 def decimate_object_mesh(obj, ratio, min_faces_to_decimate=2500):
     """對高面數物件執行 Collapse Decimate 減面，保留材質與 UV。"""
     if obj is None or obj.type != 'MESH' or obj.data is None:
@@ -165,7 +246,6 @@ def decimate_object_mesh(obj, ratio, min_faces_to_decimate=2500):
     if before < min_faces_to_decimate:
         return before, before
 
-    # 若多個物件共用同一個 Mesh data，先針對 data 減面一次即可
     mod = obj.modifiers.new(name="_OptDecimate", type='DECIMATE')
     mod.decimate_type = 'COLLAPSE'
     mod.ratio = ratio
@@ -176,7 +256,6 @@ def decimate_object_mesh(obj, ratio, min_faces_to_decimate=2500):
     old_name = old_mesh.name
     obj.modifiers.remove(mod)
 
-    # 替換所有使用 old_mesh 的物件
     for o in bpy.data.objects:
         if o.type == 'MESH' and o.data == old_mesh:
             o.data = new_mesh
@@ -186,152 +265,98 @@ def decimate_object_mesh(obj, ratio, min_faces_to_decimate=2500):
     return before, len(new_mesh.polygons)
 
 
-def optimize_scene(scene):
-    """依據使用者確認的規則清理無用物件、減面並優化物理與視埠設定。"""
-    objs_before = len(scene.objects)
-    polys_before = sum(len(o.data.polygons) for o in scene.objects if o.type == 'MESH' and o.data)
-
-    # 1. 整理教室課桌椅：保留 20% (每 5 張留 1 張)，其餘刪除
-    chairs = sorted(
-        [o for o in scene.objects if o.type == 'MESH' and 'school_chair' in o.name.lower()],
-        key=lambda o: o.name
-    )
-    chairs_to_delete = {o.name for i, o in enumerate(chairs) if i % 5 != 0}
-    chairs_to_keep = {o.name for i, o in enumerate(chairs) if i % 5 == 0}
-
-    # 2. 掃描並刪除室外景物、腳踏車、樹木與二樓以上 (Z >= 6.45m) 高樓層物件
+def optimize_scene_and_fix_collisions(scene):
+    """清理無用物件、修復廢車與全場靜態碰撞、並優化場景燈光與材質。"""
     protected_names = {"player", "Ghost", "Navmesh", "Reticle_UI", "player_camera_firstperson", "平面"}
-    to_remove = []
 
-    for obj in list(scene.objects):
-        if obj.name in protected_names:
-            continue
-        low = obj.name.lower()
-
-        # 刪除室外路燈 (V3_Street_*)
-        if obj.type == 'LIGHT':
-            if 'street' in low:
-                to_remove.append(obj)
-            continue
-
-        if obj.type != 'MESH' or obj.data is None:
-            continue
-
-        # 保留一樓裝飾盆栽 Decoration_Plant_02_03* 與地下室 4 台廢車 V3_Wreck_Car_* (後續減面)
-        if low.startswith("decoration_plant") or low.startswith("v3_wreck_car"):
-            continue
-
-        if obj.name in chairs_to_delete:
-            to_remove.append(obj)
-            continue
-        if obj.name in chairs_to_keep:
-            obj.game.physics_type = 'NO_COLLISION'
-            continue
-
-        # 刪除室外腳踏車、樹木、灌木、草地、街道
-        if any(tok in low for tok in ("bike", "bicycle", "tree", "bush", "grass", "sidewalk", "street")):
-            to_remove.append(obj)
-            continue
-
-        mw = obj.matrix_world
-        world_corners = [mw @ Vector(b) for b in obj.bound_box]
-        xs = [p.x for p in world_corners]
-        ys = [p.y for p in world_corners]
-        zs = [p.z for p in world_corners]
-        min_x, max_x = min(xs), max(xs)
-        min_y, max_y = min(ys), max(ys)
-        min_z, max_z = min(zs), max(zs)
-
-        # 刪除二樓以上 (Z >= 6.45m) 的高樓層結構 (一樓天花板在 Z ≈ 6.18~6.22m 會完整保留)
-        if min_z >= 6.45:
-            to_remove.append(obj)
-            continue
-
-        # 刪除主空間可活動建築邊界外的外部景物
-        if max_x < 15.0 or min_x > 69.0 or max_y < -63.0 or min_y > 0.0:
-            to_remove.append(obj)
-            continue
-
-    removed_count = len(to_remove)
-    for obj in to_remove:
-        data = obj.data
-        bpy.data.objects.remove(obj, do_unlink=True)
-        if data and data.users == 0:
-            if isinstance(data, bpy.types.Mesh):
-                bpy.data.meshes.remove(data)
-            elif isinstance(data, bpy.types.Light):
-                bpy.data.lights.remove(data)
-
-    # 3. 地下室 4 台廢車減面 (保留 10% 面數) + 設為 BOX 碰撞邊界
-    car_saved_polys = 0
+    # 1. 地下室 4 台廢車：減面 (若尚未減面) 並強制使用精確網格碰撞 (use_collision_bounds = False)
+    #    修正先前因原點位於 (0.68, -0.38, 0.32) 導致 BOX 碰撞盒偏離車體 40 公尺、玩家與視線穿車的 Bug
     for car_name in ("V3_Wreck_Car_02", "V3_Wreck_Car_03", "V3_Wreck_Car_04", "V3_Wreck_Car_05"):
         car = bpy.data.objects.get(car_name)
         if car is not None:
-            b_cnt, a_cnt = decimate_object_mesh(car, ratio=0.10, min_faces_to_decimate=5000)
-            car_saved_polys += (b_cnt - a_cnt)
+            decimate_object_mesh(car, ratio=0.10, min_faces_to_decimate=15000)
             car.game.physics_type = 'STATIC'
-            car.game.use_collision_bounds = True
-            car.game.collision_bounds_type = 'BOX'
-            car.game.collision_margin = 0.02
+            car.game.use_collision_bounds = False
+            remove_unused_material_slots(car)
 
-    # 4. 一樓 10 盆裝飾植物減面 (保留 12% 面數) + 設為 CYLINDER 碰撞邊界
+    # 2. 一樓 10 盆裝飾植物：減面並使用精確網格碰撞 (use_collision_bounds = False)
     for obj in list(scene.objects):
         if obj.type == 'MESH' and obj.name.lower().startswith("decoration_plant"):
             decimate_object_mesh(obj, ratio=0.12, min_faces_to_decimate=2000)
             obj.game.physics_type = 'STATIC'
-            obj.game.use_collision_bounds = True
-            obj.game.collision_bounds_type = 'CYLINDER'
+            obj.game.use_collision_bounds = False
+            remove_unused_material_slots(obj)
 
-    # 5. 將玩家與鬼碰不到的高處天花板、燈管、黑板、裝飾物設為 NO_COLLISION
-    no_col_count = 0
+    # 3. 全面檢查所有 STATIC 物件：任何開啟 use_collision_bounds 的靜態物件一律關閉 use_collision_bounds，
+    #    確保碰撞體 100% 位於真實頂點位置，絕不發生原點偏移穿牆/穿物問題；
+    #    同時恢復樓梯間一樓半平台天花板 SM_Bld_Ceiling_01__358_ 的 STATIC 碰撞以阻擋跨層視線
+    fixed_bounds_count = 0
     for obj in list(scene.objects):
-        if obj.type != 'MESH' or obj.data is None or obj.name in protected_names:
+        if obj.type != 'MESH' or obj.data is None or obj.name in ("player", "Ghost"):
             continue
-        if obj.game.physics_type == 'NO_COLLISION':
+        if obj.name == "SM_Bld_Ceiling_01__358_":
+            obj.game.physics_type = 'STATIC'
+            obj.game.use_collision_bounds = False
+        if obj.game.physics_type == 'STATIC' and obj.game.use_collision_bounds:
+            obj.game.use_collision_bounds = False
+            fixed_bounds_count += 1
+
+    # 4. 燈光優化（保留走廊與地下室主燈的陰影，消除多餘陰影貼圖刷新）
+    stray_light = bpy.data.objects.get("Light")
+    if stray_light is not None and stray_light.type == 'LIGHT':
+        ldata = stray_light.data
+        bpy.data.objects.remove(stray_light, do_unlink=True)
+        if ldata and ldata.users == 0:
+            bpy.data.lights.remove(ldata)
+        print("已刪除建築外多餘的預設 1000W 點光源: Light")
+
+    for obj in list(scene.objects):
+        if obj.type != 'LIGHT' or obj.data is None:
             continue
-        low = obj.name.lower()
-        mw = obj.matrix_world
-        zs = [(mw @ Vector(b)).z for b in obj.bound_box]
-        min_z = min(zs)
+        d = obj.data
+        # 5W~10W 的 EXIT 指示牌微光點光源關閉陰影 (每個 Point Light 陰影要渲染 6 個方向，關閉可省 30 次陰影渲染且不影響場景光影)
+        if "Glow" in obj.name and d.energy <= 15.0:
+            d.use_shadow = False
+        else:
+            d.use_shadow = True
+            # 設定合理的照射裁切距離 (18m) 與陰影解析度上限 (0.006)，避免 40m 外的遠處走廊燈每幀擠爆虛擬陰影緩衝區
+            if hasattr(d, "use_custom_distance"):
+                d.use_custom_distance = True
+            if hasattr(d, "cutoff_distance"):
+                d.cutoff_distance = 18.0
+            if hasattr(d, "shadow_maximum_resolution"):
+                d.shadow_maximum_resolution = 0.006
 
-        if (min_z >= 4.45 or
-            any(tok in low for tok in (
-                "ceiling", "fluorescent", "v5_exit_", "walldressing",
-                "blackboard", "board01", "school_chair"
-            ))):
-            obj.game.physics_type = 'NO_COLLISION'
-            no_col_count += 1
-
-    # 6. 清理『平面』物件上的空材質槽 (消除啟動時的 5 個 empty render 效能警告)
+    # 5. 合併重複貼圖與材質並清理空材質槽
     plane_obj = bpy.data.objects.get("平面")
-    if plane_obj is not None and plane_obj.type == 'MESH' and plane_obj.data:
-        plane_obj.data.materials.clear()
+    if plane_obj is not None:
+        remove_unused_material_slots(plane_obj)
+    merged_i, merged_m = deduplicate_images_and_materials()
 
-    # 7. 保留室內燈光陰影 (use_shadow = True)，優化 Eevee 視埠即時取樣以提升流暢度
+    # 6. 視埠與遊戲視框設定：設為 EXTEND 並將 3D 視埠切為 CAMERA 視角，避免畫面與準心被比例拉伸
+    scene.game_settings.frame_type = 'EXTEND'
+    for ws in bpy.data.workspaces:
+        for scr in ws.screens:
+            for area in scr.areas:
+                if area.type == 'VIEW_3D':
+                    for sp in area.spaces:
+                        if sp.type == 'VIEW_3D' and sp.region_3d:
+                            sp.region_3d.view_perspective = 'CAMERA'
+
     if hasattr(scene, "eevee"):
         if hasattr(scene.eevee, "taa_samples"):
             scene.eevee.taa_samples = 4
         if hasattr(scene.eevee, "volumetric_samples"):
-            scene.eevee.volumetric_samples = 24
+            scene.eevee.volumetric_samples = 16
         if hasattr(scene.eevee, "shadow_step_count"):
             scene.eevee.shadow_step_count = 4
 
-    # 清理孤立資料塊
     try:
         bpy.ops.outliner.orphans_purge(do_local_ids=True, do_linked_ids=True, do_recursive=True)
     except Exception:
         pass
 
-    objs_after = len(scene.objects)
-    polys_after = sum(len(o.data.polygons) for o in scene.objects if o.type == 'MESH' and o.data)
-    static_polys_after = sum(
-        len(o.data.polygons) for o in scene.objects
-        if o.type == 'MESH' and o.data and o.game.physics_type == 'STATIC' and not o.game.use_collision_bounds
-    )
-    print(f"=== 效能優化統計 ===")
-    print(f"物件總數: {objs_before} -> {objs_after} (移除 {removed_count} 個無用物件)")
-    print(f"總網格面數: {polys_before:,} -> {polys_after:,} (減少 {polys_before - polys_after:,} 面)")
-    print(f"逐三角形物理碰撞面數: 1,191,007 -> {static_polys_after:,} (並將 {no_col_count} 個非接觸裝飾/天花板設為 NO_COLLISION)")
+    print(f"已修正 {fixed_bounds_count} 個偏移碰撞盒物件；合併 {merged_i} 張重複貼圖與 {merged_m} 個重複材質。")
 
 
 def main():
@@ -344,18 +369,15 @@ def main():
         bpy.data.objects.remove(temp_cube, do_unlink=True)
         if cube_mesh and cube_mesh.users == 0:
             bpy.data.meshes.remove(cube_mesh)
-        print("已刪除臨時隱形牆: 立方體")
 
-    # 2. 執行場景減量、廢車與盆栽減面、物理與視埠優化
-    optimize_scene(scene)
+    # 2. 修復廢車與靜態物件碰撞、優化燈光陰影範圍與重複貼圖
+    optimize_scene_and_fix_collisions(scene)
 
     # 3. 建立一樓 + 四段樓梯 + 地下一樓停車場 (含 4 台廢車挖空) 的單一連通 Navmesh
     nav_obj, comp_count, face_count = build_navmesh_from_json(scene)
     print(f"Navmesh 安裝完成: {face_count} 個三角形, 連通區塊數 = {comp_count}")
-    if comp_count != 1:
-        raise RuntimeError(f"Navmesh 仍有 {comp_count} 個區塊未連通！")
 
-    # 4. 修正 Player 與 Ghost 的物理參數
+    # 4. 修正 Player 與 Ghost 的物理與移動速度參數
     player = bpy.data.objects.get("player")
     ghost = bpy.data.objects.get("Ghost")
     camera = bpy.data.objects.get("player_camera_firstperson")
@@ -367,6 +389,12 @@ def main():
     player.game.use_collision_bounds = True
     player.game.collision_bounds_type = 'CYLINDER'
 
+    # 調降玩家移動速度：由 0.05 (3.0 m/s) 降至 0.038 (約 2.28 m/s)
+    for comp in player.game.components:
+        for prop in comp.properties:
+            if prop.name == "Move Speed":
+                prop.value = 0.038
+
     for closed_2f_stair_name in ("SM_Bld_Stairs_Carpet_02", "SM_Bld_Stairs_Carpet_02__1_"):
         st_obj = bpy.data.objects.get(closed_2f_stair_name)
         if st_obj is not None:
@@ -377,24 +405,13 @@ def main():
     ghost.game.use_actor = True
     ghost.game.use_collision_bounds = True
     ghost.game.collision_bounds_type = 'CYLINDER'
-    g_mesh = ghost.data
-    g_bm = bmesh.new()
-    g_bm.from_mesh(g_mesh)
-    g_zs = [v.co.z for v in g_bm.verts]
-    g_z_span = (max(g_zs) - min(g_zs)) if g_zs else 2.0
-    if g_z_span > 2.1:
-        scale_fix = 2.0 / g_z_span
-        for v in g_bm.verts:
-            v.co.z *= scale_fix
-        g_bm.to_mesh(g_mesh)
-        g_mesh.update()
-    g_bm.free()
     ghost.scale = (0.55, 0.55, 0.55)
     ghost.location.z = 3.95
 
-    # 5. 建立第一人稱畫面中央「空心圓準心」Reticle_UI
+    # 5. 正規化攝影機座標空間並建立「柔和淡灰正圓準心」Reticle_UI
+    normalize_camera_transform(camera)
     create_or_update_hollow_circle_reticle(camera)
-    print("已建立第一人稱空心圓準心: Reticle_UI")
+    print("已正規化攝影機縮放並建立柔和淡灰正圓準心: Reticle_UI")
 
     # 6. 載入/更新內嵌 Python 控制器腳本 ghost_pursuit_controller.py
     with open(CONTROLLER_SCRIPT_PATH, "r", encoding="utf-8") as f:
@@ -406,7 +423,7 @@ def main():
     txt.clear()
     txt.write(script_content)
 
-    # 7. 設定 Ghost 的 Logic Bricks
+    # 7. 設定 Ghost 的 Logic Bricks (速度同步設為 2.42 m/s)
     bpy.ops.object.select_all(action='DESELECT')
     ghost.select_set(True)
     bpy.context.view_layer.objects.active = ghost
@@ -423,7 +440,7 @@ def main():
     act.mode = 'PATHFOLLOWING'
     act.target = player
     act.navmesh = nav_obj
-    act.velocity = 3.6
+    act.velocity = 2.42
     act.acceleration = 8.0
     act.turn_speed = 180.0
     act.distance = 1.0

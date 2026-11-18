@@ -20,7 +20,7 @@ from mathutils import Vector, Matrix
 
 
 # -------- 參數設定 --------
-GHOST_PURSUIT_SPEED = 3.6        # 鬼追擊速度 (m/s)，略快於玩家直走速度 (3.0 m/s)
+GHOST_PURSUIT_SPEED = 2.42       # 鬼追擊速度 (m/s)，略快於調降後的玩家直走速度 (0.038*60 = 2.28 m/s)
 CAPTURE_XY_DISTANCE = 1.18       # 鬼與玩家水平中心距離門檻 (雙方碰撞圓柱外緣接觸即判定捕獲)
 CAPTURE_Z_DISTANCE = 1.65        # 垂直高度容許差 (避免一樓隔著樓板抓到地下一樓)
 RETICLE_RAY_DISTANCE = 120.0     # 準心直視與互動射線最大距離 (公尺)
@@ -360,6 +360,33 @@ def update_capture_sequence(ghost, player, camera, dt):
         bge.logic.restartGame()
 
 
+def update_reticle_circle_aspect(camera, scene):
+    """
+    根據當前攝影機投影矩陣 (projection_matrix) 與視窗長寬比，
+    動態校正 Reticle_UI 的局部縮放與正交方向，確保在任何視埠比例下皆為正圓。
+    """
+    reticle = scene.objects.get("Reticle_UI")
+    if reticle is None or camera is None:
+        return
+    try:
+        # 確保準心永遠平行於攝影機成像平面且無旋轉拉伸
+        reticle.localOrientation = Matrix.Identity(3)
+        reticle.localPosition = Vector((0.0, 0.0, -0.25))
+        w = float(bge.render.getWindowWidth())
+        h = float(bge.render.getWindowHeight())
+        proj = camera.projection_matrix
+        p00 = abs(float(proj[0][0]))
+        p11 = abs(float(proj[1][1]))
+        if w > 1.0 and h > 1.0 and p00 > 1e-5 and p11 > 1e-5:
+            # 在 LETTERBOX / EXTEND 模式下，P[0][0] 與 P[1][1] 之比即為視景體長寬比
+            # 若 P[0][0]*w != P[1][1]*h，透過 X 軸縮放補償使其在螢幕像素空間為 1:1 正圓
+            sx = (p11 * h) / (p00 * w)
+            sx = max(0.4, min(2.5, sx))
+            reticle.localScale = Vector((sx, 1.0, 1.0))
+    except Exception:
+        pass
+
+
 def update(cont):
     """
     掛載於 `Ghost` 的 Python Module Controller 入口 (`ghost_pursuit_controller.update`)。
@@ -375,6 +402,8 @@ def update(cont):
 
     if player is None or camera is None:
         return
+
+    update_reticle_circle_aspect(camera, scene)
 
     fps = bge.logic.getAverageFrameRate()
     dt = (1.0 / fps) if fps > 1.0 else (1.0 / 60.0)
@@ -474,17 +503,48 @@ def _run_autotest_tick(ghost, player, camera, navmesh):
         elif tick >= 27:
             if ghost.get("state") == "CAPTURED":
                 print("[AUTOTEST Stage 2B PASS] Player touching FROZEN ghost triggered CAPTURE!", flush=True)
-                ghost["_test_stage"] = 3
+                # Stage 2C: 測試地下室廢車 V3_Wreck_Car_02 阻擋玩家視線 (穿過廢車看鬼不能結凍鬼) 與實體碰撞
+                ghost["_test_stage"] = 25
                 ghost["_test_tick"] = 0
                 ghost["_stair_idx"] = None
                 ghost["state"] = "PURSUIT"
                 player["captured"] = False
-                ghost.worldPosition = Vector((35.80, -19.50, 3.95))
-                player.worldPosition = Vector((31.00, -15.00, -1.95))
-                camera.worldOrientation = Vector((0.0, 1.0, 0.0)).to_track_quat('-Z', 'Y').to_matrix()
+                # V3_Wreck_Car_02 位於 X=[34.85, 39.88], Y=[-20.98, -18.78], Z=[-2.62, -0.79]
+                # 玩家站在車南側 (37.36, -22.10, -2.08)，鬼站在車北側 (37.36, -17.50, -2.08)，中間隔著整台廢車
+                player.worldPosition = Vector((37.36, -22.10, -2.08))
+                ghost.worldPosition = Vector((37.36, -17.50, -2.08))
+                look_vec = ghost.worldPosition - camera.worldPosition
+                camera.worldOrientation = look_vec.to_track_quat('-Z', 'Y').to_matrix()
             elif tick > 45:
                 print("[AUTOTEST Stage 2B FAIL] Frozen capture did not trigger.", flush=True)
                 bge.logic.endGame()
+
+    elif stage == 25:
+        if tick == 1:
+            look_vec = ghost.worldPosition - camera.worldPosition
+            camera.worldOrientation = look_vec.to_track_quat('-Z', 'Y').to_matrix()
+        elif tick == 5:
+            ret_obj = bge.logic.getCurrentScene().objects.get("Reticle_UI")
+            proj = camera.projection_matrix
+            print(f"[AUTOTEST Stage 2C] Car Occlusion Test: reticle_target={player.get('reticle_target')!r}, "
+                  f"is_direct_gaze={ghost.get('is_direct_gaze')}, ghost_state={ghost.get('state')}, "
+                  f"reticle_local_scale={tuple(round(c,3) for c in ret_obj.localScale) if ret_obj else None}, "
+                  f"reticle_world_scale={tuple(round(c,3) for c in ret_obj.worldScale) if ret_obj else None}, "
+                  f"P00={proj[0][0]:.3f}, P11={proj[1][1]:.3f}", flush=True)
+            if player.get("reticle_target") == "V3_Wreck_Car_02" and not ghost.get("is_direct_gaze"):
+                print("[AUTOTEST Stage 2C PASS] V3_Wreck_Car_02 blocked reticle ray and prevented freezing ghost through car!", flush=True)
+            else:
+                print("[AUTOTEST Stage 2C FAIL] Car did not block gaze ray!", flush=True)
+                bge.logic.endGame()
+            # 進入 Stage 3: 跨樓層 1F -> 樓梯 -> B1 繞過廢車追擊
+            ghost["_test_stage"] = 3
+            ghost["_test_tick"] = 0
+            ghost["_stair_idx"] = None
+            ghost["state"] = "PURSUIT"
+            player["captured"] = False
+            ghost.worldPosition = Vector((35.80, -19.50, 3.95))
+            player.worldPosition = Vector((31.00, -15.00, -1.95))
+            camera.worldOrientation = Vector((0.0, 1.0, 0.0)).to_track_quat('-Z', 'Y').to_matrix()
 
     elif stage == 3:
         if ghost.get("state") == "CAPTURED":
