@@ -154,5 +154,68 @@ class LabFlowTests(unittest.TestCase):
         self.assertEqual(game.view().scene, 'delta')
 
 
+class EscapeFlowTests(unittest.TestCase):
+    def reach_lab(self):
+        game = EscapeRound()
+        for target in ('office_door', 'key', 'crowbar', 'room_return',
+                       'power_door', 'power_panel', 'room_return', 'lab_door'):
+            game.interact(target)
+        return game
+
+    def test_computer_requires_usb(self):
+        game = self.reach_lab()
+        self.assertIn('USB', game.prompt('computer'))
+        game.interact('computer')
+        self.assertFalse(game.view().exit_unlocked)
+        self.assertEqual(game.view().usb, 'absent')
+        self.assertIn('USB', game.view().message)
+
+    def test_usb_is_picked_up_once_inserted_and_stays_at_computer(self):
+        game = self.reach_lab()
+        self.assertIn('usb', game.view().available_pickups)
+        game.interact('usb')
+        game.interact('usb')
+        self.assertEqual(game.view().usb, 'held')
+        self.assertEqual(game.view().inventory, ('key', 'crowbar', 'usb'))
+        self.assertNotIn('usb', game.view().available_pickups)
+        game.interact('computer')
+        game.interact('computer')
+        self.assertEqual(game.view().usb, 'inserted')
+        self.assertEqual(game.view().inventory, ('key', 'crowbar'))
+        self.assertTrue(game.view().exit_unlocked)
+        self.assertIn('出口', game.view().objective)
+        game.interact('room_return')
+        game.interact('lab_door')
+        self.assertEqual(game.view().usb, 'inserted')
+        self.assertNotIn('usb', game.view().available_pickups)
+        self.assertIn('已解除', game.prompt('computer'))
+
+    def test_only_unlocked_designated_exit_finishes_and_new_round_resets_everything(self):
+        game = EscapeRound()
+        game.interact('exit')
+        self.assertIsNone(game.view().outcome)
+        self.assertIn('門禁', game.view().message)
+        game = self.reach_lab()
+        game.interact('usb')
+        game.interact('computer')
+        game.interact('exit')
+        self.assertIsNone(game.view().outcome)
+        game.interact('room_return')
+        self.assertIn('逃脫', game.prompt('exit'))
+        game.interact('exit')
+        game.interact('office_door')
+        self.assertEqual(game.view().outcome, 'success')
+        self.assertEqual(game.view().scene, 'delta')
+        game.reset()
+        view = game.view()
+        self.assertIsNone(view.outcome)
+        self.assertFalse(view.exit_unlocked)
+        self.assertEqual(view.usb, 'absent')
+        self.assertEqual(view.inventory, ())
+        self.assertFalse(view.power_on)
+        self.assertFalse(view.power_unlocked)
+        self.assertFalse(view.lab_open)
+
+
 if __name__ == '__main__':
     unittest.main()
