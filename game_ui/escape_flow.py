@@ -10,6 +10,9 @@ class RoundView:
     available_pickups: tuple
     objective: str
     message: str
+    power_unlocked: bool
+    power_on: bool
+    lab_open: bool
 
 
 class EscapeRound:
@@ -23,14 +26,34 @@ class EscapeRound:
         self.spawn = 'delta_start'
         self.items = set()
         self.message = ''
+        self.power_unlocked = False
+        self.power_on = False
+        self.lab_open = False
 
     def interact(self, target):
-        if self.scene == 'delta' and target == 'office_door':
+        if self.scene == 'delta' and target == 'lab_door':
+            if self.lab_open or not self.lab_requirements():
+                self.lab_open = True
+                self.scene, self.spawn = 'lab', 'lab_inside'
+                self.message = '進入實驗室'
+            else:
+                self.message = '需要' + '、'.join(self.lab_requirements()) + '才能開啟實驗室'
+        elif self.scene == 'delta' and target == 'power_door':
+            if self.power_unlocked or 'key' in self.items:
+                self.power_unlocked = True
+                self.scene, self.spawn = 'power', 'power_inside'
+                self.message = '進入配電室'
+            else:
+                self.message = '需要鑰匙才能進入配電室'
+        elif self.scene == 'delta' and target == 'office_door':
             self.scene, self.spawn = 'office', 'office_inside'
             self.message = '進入系辦'
-        elif self.scene == 'office' and target == 'room_return':
-            self.scene, self.spawn = 'delta', 'office_door_outside'
+        elif self.scene in ('office', 'power', 'lab') and target == 'room_return':
+            self.scene, self.spawn = 'delta', self.scene + '_door_outside'
             self.message = '返回台達'
+        elif self.scene == 'power' and target == 'power_panel':
+            self.power_on = True
+            self.message = '供電已恢復'
         elif self.scene == 'office' and target in ('key', 'crowbar'):
             if target not in self.items:
                 self.items.add(target)
@@ -43,11 +66,34 @@ class EscapeRound:
                         if self.scene == 'office' and item not in self.items)
         objective = ('前往系辦取得鑰匙與撬棍' if len(inventory) < 2
                      else '使用鑰匙進入配電室恢復供電')
-        return RoundView(self.scene, self.spawn, inventory, pickups, objective, self.message)
+        if self.power_on and 'crowbar' in self.items:
+            objective = '使用撬棍開啟實驗室入口'
+        if self.lab_open:
+            objective = '在實驗室尋找 USB 並操作電腦'
+        return RoundView(self.scene, self.spawn, inventory, pickups, objective, self.message,
+                         self.power_unlocked, self.power_on, self.lab_open)
+
+    def lab_requirements(self):
+        return tuple(condition for condition, ready in
+                     (('恢復供電', self.power_on), ('撬棍', 'crowbar' in self.items))
+                     if not ready)
 
     def prompt(self, target):
+        if self.scene == 'delta' and target == 'lab_door':
+            if self.lab_open:
+                return 'E 進入實驗室'
+            missing = self.lab_requirements()
+            return ('E 實驗室（需要' + '、'.join(missing) + '）' if missing
+                    else 'E 用撬棍開啟實驗室')
+        if self.scene == 'delta' and target == 'power_door':
+            return ('E 進入配電室' if self.power_unlocked or 'key' in self.items
+                    else 'E 進入配電室（需要鑰匙）')
         if self.scene == 'delta' and target == 'office_door':
             return 'E 進入系辦'
+        if self.scene == 'power' and target == 'power_panel':
+            return 'E 配電箱（供電已恢復）' if self.power_on else 'E 操作配電箱恢復供電'
+        if self.scene in ('power', 'lab') and target == 'room_return':
+            return 'E 返回台達'
         if self.scene == 'office':
             if target == 'room_return':
                 return 'E 返回台達'

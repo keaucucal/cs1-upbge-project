@@ -41,20 +41,29 @@ def import_room(path, room, offset):
     """Append original geometry/lights, preserving world transforms and materials."""
     with bpy.data.libraries.load(str(path), link=False) as (source, destination):
         destination.objects = source.objects
-    objects = [o for o in destination.objects if o and o.type in ('MESH', 'LIGHT')]
+    loaded = [o for o in destination.objects if o]
+    # Appended matrix_world values are identity until dependency-graph evaluation.
+    # Link parents as well, evaluate once, then flatten only renderable objects.
+    for obj in loaded:
+        bpy.context.scene.collection.objects.link(obj)
+    bpy.context.view_layer.update()
+    objects = [o for o in loaded if o.type in ('MESH', 'LIGHT')]
+    worlds = {obj: obj.matrix_world.copy() for obj in objects}
     for obj in objects:
-        world = obj.matrix_world.copy()
+        world = worlds[obj]
         obj.parent = None
         obj.matrix_world = world
         obj.location += Vector(offset)
-        bpy.context.scene.collection.objects.link(obj)
         original = obj.name
         obj.name = room + '::' + original
-        property_value(obj, 'escape_room', room)
         # Material detail should not create hundreds of tiny collision obstacles.
         if obj.type == 'MESH':
             obj.game.physics_type = 'STATIC' if min(obj.dimensions) > .04 else 'NO_COLLISION'
             obj.game.collision_bounds_type = 'TRIANGLE_MESH'
+    for obj in loaded:
+        if obj.type not in ('MESH', 'LIGHT'):
+            bpy.context.scene.collection.objects.unlink(obj)
+    bpy.context.view_layer.update()
     return {obj.name.split('::', 1)[1]: obj for obj in objects}
 
 
@@ -76,6 +85,41 @@ def build_office(asset_root):
     door = block('Office entrance', (39.8, -14.0, 4.2), (1.25, .15, 2.3))
     target(door, 'office_door', 'delta')
     # Keep an obvious route out, rather than allowing the player to exit the imported room.
+    return objects
+
+
+def build_power(asset_root):
+    # Identical geometry to digit-2 variant; this revision has flicker-tube materials.
+    objects = import_room(asset_root / '遊戲場景二配電室.blend', 'power', (160, 0, 0))
+    target(objects['Steel entrance door'], 'room_return', 'power')
+    panel = target(objects['Closed switchboard door'], 'power_panel', 'power')
+    # The thin cabinet door must remain ray selectable despite decorative filtering.
+    panel.game.physics_type = 'STATIC'
+    panel.game.collision_bounds_type = 'TRIANGLE_MESH'
+    marker('power_inside', (158.8, .85, .7))
+    marker('power_door_outside', (42, -16, 3.7))
+    door = block('Power room entrance', (42.5, -14, 4.2), (1.25, .15, 2.3), (.22, .25, .29, 1))
+    target(door, 'power_door', 'delta')
+    indicator = block('Power restored indicator', (158.38, 2.25, 1.5), (.035, .15, .08),
+                      (.1, .8, .15, 1), physics='NO_COLLISION')
+    property_value(indicator, 'escape_power_indicator', 'on')
+    return objects
+
+
+def build_lab(asset_root):
+    objects = import_room(asset_root / '遊戲場景三lab.blend', 'lab', (200, 0, 0))
+    inside_door = target(objects['Closed classroom door'], 'room_return', 'lab')
+    inside_door.game.physics_type = 'STATIC'
+    inside_door.game.collision_bounds_type = 'TRIANGLE_MESH'
+    marker('lab_inside', (198.3, .8, .7))
+    marker('lab_door_outside', (45, -16, 3.7))
+    door = block('Lab entrance', (45.2, -14, 4.2), (1.25, .15, 2.3), (.22, .25, .29, 1))
+    target(door, 'lab_door', 'delta')
+    barrier = block('Lab entrance barricade', (45.2, -14.12, 4.2), (1.5, .1, .18),
+                    (.35, .20, .09, 1))
+    barrier.rotation_euler.y = .25
+    target(barrier, 'lab_door', 'delta')
+    property_value(barrier, 'escape_lab_barrier', 'closed')
     return objects
 
 
@@ -115,4 +159,6 @@ def build_intro_surface():
 
 def build(asset_root):
     build_office(Path(asset_root))
+    build_power(Path(asset_root))
+    build_lab(Path(asset_root))
     build_intro_surface()

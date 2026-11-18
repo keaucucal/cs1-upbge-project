@@ -62,7 +62,7 @@ def build():
         raise RuntimeError("Could not register the UI component")
 
     build_escape.property_value(ui, 'intro_movie', '//' + os.path.relpath(HERE.parent / 'assets/opening.mp4', OUTPUT.parent))
-    build_escape.property_value(ui, 'escape_font', '/System/Library/Fonts/STHeiti Light.ttc')
+    build_escape.property_value(ui, 'escape_font', '//' + os.path.relpath(HERE.parent / 'assets/fonts/NotoSansTC.ttf', OUTPUT.parent))
 
     gate_controls("character_controller_basic.py", "    def update(self):\n")
     gate_controls(
@@ -85,4 +85,10 @@ def build():
 
 
 if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', type=Path, default=OUTPUT)
+    arguments = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+    OUTPUT = parser.parse_args(arguments).output.resolve()
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     build()

@@ -45,5 +45,114 @@ class OfficeFlowTests(unittest.TestCase):
         self.assertEqual(game.prompt('key'), '')
 
 
+class PowerFlowTests(unittest.TestCase):
+    def test_power_door_requires_key_and_explains_condition(self):
+        game = EscapeRound()
+        self.assertIn('鑰匙', game.prompt('power_door'))
+        game.interact('power_door')
+        self.assertEqual(game.view().scene, 'delta')
+        self.assertIn('鑰匙', game.view().message)
+        self.assertFalse(game.view().power_unlocked)
+
+    def test_key_unlocks_room_without_consumption(self):
+        game = EscapeRound()
+        game.interact('office_door')
+        game.interact('key')
+        game.interact('room_return')
+        game.interact('power_door')
+        self.assertEqual(game.view().scene, 'power')
+        self.assertEqual(game.view().spawn, 'power_inside')
+        self.assertTrue(game.view().power_unlocked)
+        self.assertEqual(game.view().inventory, ('key',))
+        game.interact('room_return')
+        self.assertEqual(game.view().spawn, 'power_door_outside')
+        game.interact('power_door')
+        self.assertEqual(game.view().scene, 'power')
+
+    def test_restored_power_survives_return_and_resets_with_new_round(self):
+        game = EscapeRound()
+        game.interact('power_panel')
+        self.assertFalse(game.view().power_on)
+        game.interact('office_door')
+        game.interact('key')
+        game.interact('crowbar')
+        game.interact('room_return')
+        game.interact('power_door')
+        self.assertIn('恢復供電', game.prompt('power_panel'))
+        game.interact('power_panel')
+        game.interact('power_panel')
+        self.assertTrue(game.view().power_on)
+        self.assertIn('實驗室', game.view().objective)
+        self.assertIn('已恢復', game.prompt('power_panel'))
+        game.interact('room_return')
+        game.interact('power_door')
+        self.assertTrue(game.view().power_on)
+        game.reset()
+        self.assertFalse(game.view().power_on)
+        self.assertFalse(game.view().power_unlocked)
+        game.interact('power_door')
+        self.assertEqual(game.view().scene, 'delta')
+        self.assertEqual(game.view().inventory, ())
+
+
+class LabFlowTests(unittest.TestCase):
+    def test_lab_lists_both_missing_first_open_conditions(self):
+        game = EscapeRound()
+        self.assertIn('供電', game.prompt('lab_door'))
+        self.assertIn('撬棍', game.prompt('lab_door'))
+        game.interact('lab_door')
+        self.assertEqual(game.view().scene, 'delta')
+        self.assertFalse(game.view().lab_open)
+        self.assertIn('供電', game.view().message)
+        self.assertIn('撬棍', game.view().message)
+
+    def test_lab_explains_only_remaining_condition(self):
+        for with_power in (False, True):
+            with self.subTest(with_power=with_power):
+                game = EscapeRound()
+                game.interact('office_door')
+                game.interact('key' if with_power else 'crowbar')
+                game.interact('room_return')
+                if with_power:
+                    game.interact('power_door')
+                    game.interact('power_panel')
+                    game.interact('room_return')
+                game.interact('lab_door')
+                self.assertEqual(game.view().scene, 'delta')
+                self.assertFalse(game.view().lab_open)
+                missing, present = ('撬棍', '供電') if with_power else ('供電', '撬棍')
+                self.assertIn(missing, game.view().message)
+                self.assertNotIn(present, game.view().message)
+                self.assertIn(missing, game.prompt('lab_door'))
+                self.assertNotIn(present, game.prompt('lab_door'))
+
+    def test_open_lab_keeps_crowbar_and_survives_returns_until_new_round(self):
+        game = EscapeRound()
+        game.interact('office_door')
+        game.interact('key')
+        game.interact('crowbar')
+        game.interact('room_return')
+        game.interact('power_door')
+        game.interact('power_panel')
+        game.interact('room_return')
+        self.assertIn('開啟', game.prompt('lab_door'))
+        game.interact('lab_door')
+        self.assertEqual(game.view().scene, 'lab')
+        self.assertEqual(game.view().spawn, 'lab_inside')
+        self.assertTrue(game.view().lab_open)
+        self.assertEqual(game.view().inventory, ('key', 'crowbar'))
+        self.assertIn('USB', game.view().objective)
+        game.interact('room_return')
+        self.assertEqual(game.view().spawn, 'lab_door_outside')
+        self.assertEqual(game.prompt('lab_door'), 'E 進入實驗室')
+        game.interact('lab_door')
+        self.assertTrue(game.view().lab_open)
+        self.assertEqual(game.view().scene, 'lab')
+        game.reset()
+        self.assertFalse(game.view().lab_open)
+        game.interact('lab_door')
+        self.assertEqual(game.view().scene, 'delta')
+
+
 if __name__ == '__main__':
     unittest.main()

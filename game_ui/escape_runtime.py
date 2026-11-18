@@ -32,6 +32,14 @@ def apply_view(scene, previous):
         camera = scene.objects['REAL_Camera_Courtyard']
         camera.localOrientation = Euler((1.57, 0, 0)).to_matrix()
     for obj in scene.objects:
+        if obj.get('escape_lab_barrier'):
+            obj.setVisible(not view.lab_open, True)
+            if view.lab_open:
+                obj.suspendPhysics()
+            else:
+                obj.restorePhysics()
+        if obj.get('escape_power_indicator'):
+            obj.setVisible(view.power_on, True)
         pickup = obj.get('escape_pickup')
         if pickup:
             visible = pickup in view.available_pickups
