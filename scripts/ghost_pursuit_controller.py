@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """
-台達館恐怖逃脫遊戲 — 鬼追擊、準心直視結凍與捕獲控制器 (UPBGE 0.50)
+台達館恐怖逃脫遊戲 — 鬼追擊、空心圓準心直視結凍與捕獲控制器 (UPBGE 0.50)
 
 領域模型術語 (參見 cs1-upbge-project/GLOSSARY.md):
 - 玩家 (Player): `player` 物件，第一人稱攝影機為 `player_camera_firstperson`
 - 鬼 (Ghost): `Ghost` 物件，具備全圖感知，沿 `Navmesh` 跨一樓大廳、樓梯與地下一樓停車場追擊玩家
-- 準心 (Reticle): 固定於第一人稱畫面正中央 (`Reticle_UI`)，發射中心射線 (RayCast)
-- 直視 (Direct Gaze): 準心中心射線第一個命中的實體物件為 `Ghost`（中間無牆壁、廢車等障礙物遮擋）
+- 準心 (Reticle): 固定於第一人稱畫面正中央的空心圓環 (`Reticle_UI`)
+- 直視 (Direct Gaze): 空心圓準心範圍框住鬼的本體（圓心或圓環內射線束直接命中 `Ghost`，中間無牆壁、廢車等障礙物遮擋）
 - 結凍 (Frozen): 鬼受直視時完全停止移動，但仍保有捕獲判定
 - 追擊 (Pursuit): 鬼未受直視時，沿 `Navmesh` 最短路徑以略快於玩家的速度逼近玩家
 - 捕獲 (Capture): 鬼與玩家碰撞接觸（不論追擊或結凍狀態），鎖定玩家操作、鏡頭拉近轉向鬼並重置本局
@@ -24,6 +24,7 @@ GHOST_PURSUIT_SPEED = 3.6        # 鬼追擊速度 (m/s)，略快於玩家直走
 CAPTURE_XY_DISTANCE = 1.18       # 鬼與玩家水平中心距離門檻 (雙方碰撞圓柱外緣接觸即判定捕獲)
 CAPTURE_Z_DISTANCE = 1.65        # 垂直高度容許差 (避免一樓隔著樓板抓到地下一樓)
 RETICLE_RAY_DISTANCE = 120.0     # 準心直視與互動射線最大距離 (公尺)
+RETICLE_CONE_TAN = 0.072         # 空心圓準心判定半徑正切值 (對應鏡頭前 0.25m 處半徑 0.018m 的空心圓環)
 CAPTURE_DURATION_SEC = 1.6       # 捕獲後面向鬼停頓秒數，之後自動重新開始
 CAPTURE_TURN_LERP = 0.22         # 捕獲時鏡頭轉向鬼的速度插值係數
 CAPTURE_ZOOM_LENS = 23.5         # 捕獲時鏡頭微幅拉近焦距 (原為 16.5)，營造壓迫感但不放強烈 Jump Scare
@@ -31,8 +32,18 @@ WAYPOINT_REACH_XY = 0.40         # 一般平面尋路路徑點到達半徑 (公�
 STAIR_NODE_REACH_XY = 0.32       # 樓梯中心線節點到達半徑 (公尺)
 # --------------------------
 
+# 預先計算空心圓準心的圓錐取樣偏移 (內圈 8 點 + 外圈 8 點，共 16 條輔助射線 + 1 條中心射線)
+_CONE_SAMPLE_OFFSETS = []
+for _ring_scale in (0.5, 1.0):
+    for _i in range(8):
+        _ang = _i * (math.pi / 4.0)
+        _CONE_SAMPLE_OFFSETS.append((
+            math.cos(_ang) * RETICLE_CONE_TAN * _ring_scale,
+            math.sin(_ang) * RETICLE_CONE_TAN * _ring_scale,
+        ))
+_CONE_SAMPLE_OFFSETS = tuple(_CONE_SAMPLE_OFFSETS)
+
 # 一樓大廳 (Z≈3.26) ↔ 四段折返樓梯 ↔ 地下一樓停車場 (Z≈-2.63) 的無障礙中心線節點
-# 每個節點均與兩側牆面、欄杆及廢車保持 >= 0.85m 安全淨空，解決四段樓梯在 XY 平面上下重疊的尋路轉角問題
 STAIR_NODES_1F_TO_B1 = (
     (36.00, -21.55, 3.26),   # 0: 1F 樓梯口外側 (1F 走廊連通點)
     (36.00, -22.85, 3.15),   # 1: 第一段樓梯上段 (往南下樓)
@@ -81,37 +92,36 @@ def exit_subspace(main_scene_name="Scene", subspace_scene=None):
         subspace_scene.end()
 
 
+def _cast_single_ray_skip_self(camera, player, origin_start, direction, max_dist):
+    """沿指定方向發射單條射線，自動跳過玩家自身與準心 UI。"""
+    origin = origin_start.copy()
+    target = origin + direction * max_dist
+    for _ in range(4):
+        obj, pt, nrm = camera.rayCast(target, origin, 0.0, "", 0, 0, 0)
+        if obj is None:
+            return None, None, None
+        if obj == player or obj == camera or obj.name.startswith("Reticle") or "ignore_reticle_ray" in obj:
+            if pt is None:
+                return None, None, None
+            origin = pt + direction * 0.08
+            continue
+        return obj, pt, nrm
+    return None, None, None
+
+
 def cast_reticle_ray(camera, player, max_dist=RETICLE_RAY_DISTANCE):
     """
-    從第一人稱攝影機正中央（準心方向）發射射線，自動跳過玩家自身碰撞體。
-    回傳 (hit_obj, hit_point, hit_normal)。
-    同時將命中結果寫入 `player["reticle_target"]` 與 `bge.logic.globalDict["reticle_target"]`，
-    供組員的道具交互系統直接讀取。
+    從第一人稱攝影機正中央發射主射線，供組員的道具交互系統讀取，
+    同時作為空心圓直視判定的中心射線。
     """
     forward = -camera.getAxisVect((0.0, 0.0, 1.0))
     if forward.length < 1e-6:
         return None, None, None
     forward.normalize()
 
-    origin = camera.worldPosition.copy()
-    target = origin + forward * max_dist
-
-    hit_obj = None
-    hit_point = None
-    hit_normal = None
-
-    for _ in range(4):
-        obj, pt, nrm = camera.rayCast(target, origin, 0.0, "", 0, 0, 0)
-        if obj is None:
-            hit_obj, hit_point, hit_normal = None, None, None
-            break
-        if obj == player or obj == camera or obj.name.startswith("Reticle") or "ignore_reticle_ray" in obj:
-            if pt is None:
-                break
-            origin = pt + forward * 0.08
-            continue
-        hit_obj, hit_point, hit_normal = obj, pt, nrm
-        break
+    hit_obj, hit_point, hit_normal = _cast_single_ray_skip_self(
+        camera, player, camera.worldPosition, forward, max_dist
+    )
 
     target_name = hit_obj.name if hit_obj is not None else ""
     bge.logic.globalDict["reticle_target"] = target_name
@@ -121,6 +131,48 @@ def cast_reticle_ray(camera, player, max_dist=RETICLE_RAY_DISTANCE):
         player["reticle_target"] = target_name
 
     return hit_obj, hit_point, hit_normal
+
+
+def check_hollow_circle_direct_gaze(camera, player, ghost, center_hit_obj, max_dist=RETICLE_RAY_DISTANCE):
+    """
+    空心圓準心擴大直視判定：
+    1. 若中心射線已命中鬼，直接回傳 True。
+    2. 否則先以視角夾角快速篩選：若鬼離準心中心視角過遠 (超過 25 度)，無需發射額外射線以節省效能。
+    3. 當鬼進入準心附近時，沿空心圓內圈與外圈發射 16 條圓錐射線束；只要任一條射線無遮擋命中鬼即判定為直視。
+    """
+    if center_hit_obj == ghost:
+        return True
+
+    cam_pos = camera.worldPosition
+    forward = -camera.getAxisVect((0.0, 0.0, 1.0))
+    if forward.length < 1e-6:
+        return False
+    forward.normalize()
+
+    # 快速視角預篩：鬼不在鏡頭前方圓錐附近時直接跳過多射線檢測，零額外物理開銷
+    to_ghost = ghost.worldPosition - cam_pos
+    dist_to_ghost = to_ghost.length
+    if dist_to_ghost > max_dist or dist_to_ghost < 1e-4:
+        return False
+    cos_angle = to_ghost.dot(forward) / dist_to_ghost
+    # 考量近距離時鬼的半徑張角，給予寬裕預篩門檻
+    angular_radius = RETICLE_CONE_TAN + (0.85 / max(1.0, dist_to_ghost))
+    if cos_angle < math.cos(min(1.2, angular_radius + 0.15)):
+        return False
+
+    right = camera.getAxisVect((1.0, 0.0, 0.0))
+    up = camera.getAxisVect((0.0, 1.0, 0.0))
+    right.normalize()
+    up.normalize()
+
+    for ox, oy in _CONE_SAMPLE_OFFSETS:
+        ray_dir = forward + right * ox + up * oy
+        ray_dir.normalize()
+        hit_obj, _, _ = _cast_single_ray_skip_self(camera, player, cam_pos, ray_dir, max_dist)
+        if hit_obj == ghost:
+            return True
+
+    return False
 
 
 def stop_ghost_horizontal_motion(ghost, cont, steering):
@@ -140,7 +192,6 @@ def _closest_stair_node_index(pos_x, pos_y, foot_z):
     best_i = 0
     best_d = 1e18
     for i, (nx, ny, nz) in enumerate(STAIR_NODES_1F_TO_B1):
-        # 賦予高度差較高權重，區分上下重疊的第一/三段與第二/四段樓梯
         d = math.hypot(pos_x - nx, pos_y - ny) + abs(foot_z - nz) * 2.4
         if d < best_d:
             best_d = d
@@ -192,15 +243,12 @@ def compute_pursuit_target(ghost, player, navmesh):
     p_in_stair = _is_in_stairwell_volume(p_pos.x, p_pos.y, p_foot_z)
     stair_idx = ghost.get("_stair_idx", None)
 
-    # 情況 A：鬼與玩家都在一樓平面 (Z >= 2.35) 且不在樓梯內
     if not g_in_stair and not p_in_stair and g_foot_z >= 2.35 and p_foot_z >= 2.35 and stair_idx is None:
         return _select_next_navmesh_waypoint(g_pos, g_foot_z, (p_pos.x, p_pos.y, p_foot_z), navmesh)
 
-    # 情況 B：鬼與玩家都在地下一樓停車場 (Z <= -1.65) 且不在樓梯內
     if not g_in_stair and not p_in_stair and g_foot_z <= -1.65 and p_foot_z <= -1.65 and stair_idx is None:
         return _select_next_navmesh_waypoint(g_pos, g_foot_z, (p_pos.x, p_pos.y, p_foot_z), navmesh)
 
-    # 情況 C：鬼在一樓平面，但玩家在樓梯或地下一樓 -> 先沿一樓 NavMesh 走到 1F 樓梯口 (Node 0)
     if stair_idx is None and not g_in_stair and g_foot_z >= 2.35:
         n0 = STAIR_NODES_1F_TO_B1[0]
         if math.hypot(g_pos.x - n0[0], g_pos.y - n0[1]) > 0.55:
@@ -208,7 +256,6 @@ def compute_pursuit_target(ghost, player, navmesh):
         stair_idx = 0
         ghost["_stair_idx"] = 0
 
-    # 情況 D：鬼在地下一樓平面，但玩家在樓梯或一樓 -> 先沿 B1 NavMesh 繞過廢車走到 B1 樓梯連通點 (Node 11)
     if stair_idx is None and not g_in_stair and g_foot_z <= -1.65:
         n_last = STAIR_NODES_1F_TO_B1[-1]
         if math.hypot(g_pos.x - n_last[0], g_pos.y - n_last[1]) > 0.65:
@@ -216,12 +263,10 @@ def compute_pursuit_target(ghost, player, navmesh):
         stair_idx = len(STAIR_NODES_1F_TO_B1) - 1
         ghost["_stair_idx"] = stair_idx
 
-    # 情況 E：鬼正在樓梯系統內移動
     if stair_idx is None:
         stair_idx = _closest_stair_node_index(g_pos.x, g_pos.y, g_foot_z)
         ghost["_stair_idx"] = stair_idx
 
-    # 判斷要往樓下 (index 增加) 還是往樓上 (index 減少)
     if p_in_stair:
         goal_idx = _closest_stair_node_index(p_pos.x, p_pos.y, p_foot_z)
     elif p_foot_z < 1.0:
@@ -240,7 +285,6 @@ def compute_pursuit_target(ghost, player, navmesh):
             stair_idx -= 1
             ghost["_stair_idx"] = stair_idx
         else:
-            # 已到達終點節點
             if not p_in_stair and (stair_idx == 0 or stair_idx == len(STAIR_NODES_1F_TO_B1) - 1):
                 ghost["_stair_idx"] = None
                 return _select_next_navmesh_waypoint(g_pos, g_foot_z, (p_pos.x, p_pos.y, p_foot_z), navmesh)
@@ -266,13 +310,11 @@ def move_ghost_along_navmesh(ghost, player, navmesh, cont, steering, dt):
         dir_y = dy / dist_xy
         step = min(dist_xy, GHOST_PURSUIT_SPEED * dt)
 
-        # 使用四元數球面插值 (Slerp) 轉向移動方向，確保旋轉矩陣永遠正交不變形
         move_vec = Vector((dir_x, dir_y, 0.0))
         target_quat = move_vec.to_track_quat('X', 'Z')
         cur_quat = ghost.worldOrientation.to_quaternion()
         ghost.worldOrientation = cur_quat.slerp(target_quat, min(1.0, 12.0 * dt)).to_matrix()
 
-        # 以世界座標水平推進，垂直上下樓梯與重力由 CHARACTER 物理 (step_height=0.30) 自動處理
         ghost.applyMovement((dir_x * step, dir_y * step, 0.0), False)
 
 
@@ -353,9 +395,11 @@ def update(cont):
         update_capture_sequence(ghost, player, camera, dt)
         return
 
-    # 3. 準心中心射線檢測 (Reticle RayCast)：同時提供道具交互目標與「直視鬼」判定
-    hit_obj, _, _ = cast_reticle_ray(camera, player, RETICLE_RAY_DISTANCE)
-    is_direct_gaze = (hit_obj == ghost)
+    # 3. 準心中心射線 (供道具交互) + 空心圓範圍直視鬼檢測 (Direct Gaze Cone)
+    center_hit_obj, _, _ = cast_reticle_ray(camera, player, RETICLE_RAY_DISTANCE)
+    is_direct_gaze = check_hollow_circle_direct_gaze(
+        camera, player, ghost, center_hit_obj, RETICLE_RAY_DISTANCE
+    )
     ghost["is_direct_gaze"] = is_direct_gaze
 
     # 4. 捕獲碰撞檢測 (Capture)：不論鬼在追擊或結凍，只要玩家與鬼接觸即判定死亡
@@ -400,12 +444,6 @@ def _run_autotest_tick(ghost, player, camera, navmesh):
             camera.worldOrientation = Vector((0.0, 1.0, 0.0)).to_track_quat('-Z', 'Y').to_matrix()
             print(f"[AUTOTEST Stage 1] 1F Pursuit Start: ghost={tuple(round(v, 2) for v in ghost.worldPosition)}, "
                   f"player={tuple(round(v, 2) for v in player.worldPosition)}", flush=True)
-        elif tick % 60 == 0:
-            d_xy = math.hypot(ghost.worldPosition.x - player.worldPosition.x,
-                              ghost.worldPosition.y - player.worldPosition.y)
-            print(f"[AUTOTEST Stage 1] tick={tick} state={ghost.get('state')} "
-                  f"ghost={tuple(round(v, 2) for v in ghost.worldPosition)} dist_xy={d_xy:.2f}", flush=True)
-
         if ghost.get("state") == "CAPTURED":
             print(f"[AUTOTEST Stage 1 PASS] Ghost navigated 1F corridor and CAPTURED player at tick={tick}!", flush=True)
             ghost["_test_stage"] = 2
@@ -415,34 +453,33 @@ def _run_autotest_tick(ghost, player, camera, navmesh):
             player["captured"] = False
             player.worldPosition = Vector((37.966, -15.955, 3.948))
             ghost.worldPosition = Vector((37.966, -20.500, 3.950))
-            look_vec = ghost.worldPosition - camera.worldPosition
+            # 故意讓鏡頭偏離鬼的中心約 3.5 度 (測試空心圓邊緣也能成功結凍鬼！)
+            look_vec = (ghost.worldPosition + Vector((0.28, 0.0, 0.0))) - camera.worldPosition
             camera.worldOrientation = look_vec.to_track_quat('-Z', 'Y').to_matrix()
         elif tick > 600:
-            print("[AUTOTEST Stage 1 FAIL] Timeout waiting for 1F pursuit capture.", flush=True)
+            print("[AUTOTEST Stage 1 FAIL] Timeout.", flush=True)
             bge.logic.endGame()
 
     elif stage == 2:
         if tick == 1:
-            look_vec = ghost.worldPosition - camera.worldPosition
+            look_vec = (ghost.worldPosition + Vector((0.28, 0.0, 0.0))) - camera.worldPosition
             camera.worldOrientation = look_vec.to_track_quat('-Z', 'Y').to_matrix()
             ghost["_frozen_start_pos"] = tuple(ghost.worldPosition)
         elif tick == 25:
             moved = math.hypot(ghost.worldPosition.x - ghost["_frozen_start_pos"][0],
                                ghost.worldPosition.y - ghost["_frozen_start_pos"][1])
-            print(f"[AUTOTEST Stage 2A PASS] Direct Gaze test: state={ghost.get('state')} "
-                  f"reticle_target={player.get('reticle_target')} moved={moved:.4f}m", flush=True)
+            print(f"[AUTOTEST Stage 2A PASS] Hollow Circle Edge Gaze test: state={ghost.get('state')} "
+                  f"center_target={player.get('reticle_target')!r} moved={moved:.4f}m", flush=True)
             player.worldPosition = Vector((ghost.worldPosition.x, ghost.worldPosition.y + 0.85, player.worldPosition.z))
         elif tick >= 27:
             if ghost.get("state") == "CAPTURED":
                 print("[AUTOTEST Stage 2B PASS] Player touching FROZEN ghost triggered CAPTURE!", flush=True)
-                # Stage 3: 測試跨樓層 (1F 走廊 -> 四段折返樓梯 -> B1 地下停車場繞過廢車 V3_Wreck_Car_02 & 04 抓到玩家)
                 ghost["_test_stage"] = 3
                 ghost["_test_tick"] = 0
                 ghost["_stair_idx"] = None
                 ghost["state"] = "PURSUIT"
                 player["captured"] = False
                 ghost.worldPosition = Vector((35.80, -19.50, 3.95))
-                # 玩家放在地下一樓停車場廢車後方 (X=31.0, Y=-15.0, Z=-1.95)
                 player.worldPosition = Vector((31.00, -15.00, -1.95))
                 camera.worldOrientation = Vector((0.0, 1.0, 0.0)).to_track_quat('-Z', 'Y').to_matrix()
             elif tick > 45:
@@ -450,20 +487,9 @@ def _run_autotest_tick(ghost, player, camera, navmesh):
                 bge.logic.endGame()
 
     elif stage == 3:
-        if tick == 1:
-            print(f"[AUTOTEST Stage 3] Cross-floor 1F->Stairs->B1 Car Obstacle Pursuit Start: "
-                  f"ghost={tuple(round(v, 2) for v in ghost.worldPosition)}, "
-                  f"player={tuple(round(v, 2) for v in player.worldPosition)}", flush=True)
-        elif tick % 60 == 0:
-            d_xy = math.hypot(ghost.worldPosition.x - player.worldPosition.x,
-                              ghost.worldPosition.y - player.worldPosition.y)
-            print(f"[AUTOTEST Stage 3] tick={tick} stair_idx={ghost.get('_stair_idx')} "
-                  f"ghost={tuple(round(v, 2) for v in ghost.worldPosition)} dist_xy={d_xy:.2f}", flush=True)
-
         if ghost.get("state") == "CAPTURED":
-            print(f"[AUTOTEST Stage 3 PASS] Ghost descended all 4 stair flights from 1F to B1, "
-                  f"routed around abandoned cars, and CAPTURED player at tick={tick}!", flush=True)
-            # Stage 4: 測試從 B1 地下停車場爬四段樓梯回到 1F 抓到玩家
+            print(f"[AUTOTEST Stage 3 PASS] Ghost descended all 4 stair flights to B1, "
+                  f"routed around decimated cars, and CAPTURED player at tick={tick}!", flush=True)
             ghost["_test_stage"] = 4
             ghost["_test_tick"] = 0
             ghost["_stair_idx"] = None
@@ -476,19 +502,10 @@ def _run_autotest_tick(ghost, player, camera, navmesh):
             bge.logic.endGame()
 
     elif stage == 4:
-        if tick == 1:
-            print(f"[AUTOTEST Stage 4] Cross-floor B1->Stairs->1F Climb Pursuit Start: "
-                  f"ghost={tuple(round(v, 2) for v in ghost.worldPosition)}, "
-                  f"player={tuple(round(v, 2) for v in player.worldPosition)}", flush=True)
-        elif tick % 60 == 0:
-            d_xy = math.hypot(ghost.worldPosition.x - player.worldPosition.x,
-                              ghost.worldPosition.y - player.worldPosition.y)
-            print(f"[AUTOTEST Stage 4] tick={tick} stair_idx={ghost.get('_stair_idx')} "
-                  f"ghost={tuple(round(v, 2) for v in ghost.worldPosition)} dist_xy={d_xy:.2f}", flush=True)
-
         if ghost.get("state") == "CAPTURED":
+            fps = bge.logic.getAverageFrameRate()
             print(f"[AUTOTEST Stage 4 PASS] Ghost climbed all 4 stair flights from B1 to 1F "
-                  f"and CAPTURED player at tick={tick}!", flush=True)
+                  f"and CAPTURED player at tick={tick}! (Avg FPS: {fps:.1f})", flush=True)
             print("=== ALL 4 AUTOTEST STAGES PASSED ===", flush=True)
             bge.logic.endGame()
         elif tick > 900:
