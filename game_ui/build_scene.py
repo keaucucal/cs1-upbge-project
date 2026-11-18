@@ -10,7 +10,7 @@ import os
 HERE = Path(__file__).resolve().parent
 SCENES = HERE.parent / "3D場景/upbge測試/1027"
 SOURCE = SCENES / "台達場景UPBGE測試.blend"
-OUTPUT = SCENES / "台達場景UPBGE介面測試.blend"
+OUTPUT = SCENES / "台達場景逃脫整合.blend"
 
 
 def gate_controls(text_name, update_signature, prepare=""):
@@ -30,6 +30,8 @@ def gate_controls(text_name, update_signature, prepare=""):
 
 
 def build():
+    if OUTPUT.exists():
+        raise FileExistsError(f"Preserve existing output; choose a new OUTPUT path: {OUTPUT}")
     sys.path.insert(0, str(HERE))
     import build_escape
     if Path(bpy.data.filepath).resolve() != SOURCE:
