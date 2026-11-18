@@ -30,6 +30,8 @@ def gate_controls(text_name, update_signature, prepare=""):
 
 
 def build():
+    if bpy.app.background:
+        raise RuntimeError("UPBGE 0.50 component registration requires a foreground window; omit -b")
     if OUTPUT.exists():
         raise FileExistsError(f"Preserve existing output; choose a new OUTPUT path: {OUTPUT}")
     sys.path.insert(0, str(HERE))
@@ -88,7 +90,11 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, default=OUTPUT)
+    parser.add_argument('--quit', action='store_true', help='Close UPBGE after successfully saving')
     arguments = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
-    OUTPUT = parser.parse_args(arguments).output.resolve()
+    options = parser.parse_args(arguments)
+    OUTPUT = options.output.resolve()
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     build()
+    if options.quit:
+        bpy.ops.wm.quit_blender()
