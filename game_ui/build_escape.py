@@ -123,6 +123,40 @@ def build_lab(asset_root):
     return objects
 
 
+def build_usb(objects):
+    usb = objects['Quest_TA_USB']
+    inserted = usb.copy()
+    inserted.data = usb.data
+    inserted.name = 'USB inserted in computer'
+    bpy.context.scene.collection.objects.link(inserted)
+    inserted.game.physics_type = 'NO_COLLISION'
+    property_value(inserted, 'escape_usb_inserted', 'inserted')
+    # Relocate the existing USB from the socket to a reachable display pedestal.
+    usb.location = (198.9, 1.65, .93)
+    usb.scale *= 3
+    usb.game.physics_type = 'STATIC'
+    usb.game.collision_bounds_type = 'BOX'
+    target(usb, 'usb', 'lab')
+    property_value(usb, 'escape_pickup', 'usb')
+    block('USB display pedestal', (198.9, 1.65, .43), (.45, .45, .86), (.19, .18, .14, 1))
+    computer = block('Computer USB interaction panel', (200.82, 2.13, 1.1),
+                     (.26, .035, .50), (.06, .08, .09, 1))
+    target(computer, 'computer', 'lab')
+
+
+def build_exit():
+    # Main EXIT sign is above the original ground-floor doorway at x33,y-22,z3.
+    door = block('Designated escape exit', (33.05, -21.84, 4.05), (1.25, .12, 2.1),
+                 (.10, .27, .23, 1))
+    target(door, 'exit', 'delta')
+    # Close the basement route below the garage EXIT sign, to the inside of x41 wall.
+    block('Garage outside passage sealed', (40.70, -24.1, -1.35), (.35, 3.4, 3.5),
+          (.23, .18, .12, 1))
+    # Two adjacent ramps span x22.04..29.97 and y-11.60..-1.60, z-3..0.
+    block('Basement exterior ramps sealed', (26.0, -6.6, -.5), (8.2, .45, 5.2),
+          (.23, .18, .12, 1))
+
+
 def build_intro_surface():
     obj = block('Delta Intro Surface', (0, 0, -100), (1, .01, 1), physics='NO_COLLISION')
     mat = obj.data.materials[0]
@@ -137,5 +171,7 @@ def build_intro_surface():
 def build(asset_root):
     build_office(Path(asset_root))
     build_power(Path(asset_root))
-    build_lab(Path(asset_root))
+    lab = build_lab(Path(asset_root))
+    build_usb(lab)
+    build_exit()
     build_intro_surface()

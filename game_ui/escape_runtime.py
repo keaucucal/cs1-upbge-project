@@ -32,6 +32,8 @@ def apply_view(scene, previous):
         camera = scene.objects['REAL_Camera_Courtyard']
         camera.localOrientation = Euler((1.57, 0, 0)).to_matrix()
     for obj in scene.objects:
+        if obj.get('escape_usb_inserted'):
+            obj.setVisible(view.usb == 'inserted', True)
         if obj.get('escape_lab_barrier'):
             obj.setVisible(not view.lab_open, True)
             if view.lab_open:
@@ -65,6 +67,9 @@ def update(scene):
         previous = game.view()
         game.interact(identity)
         apply_view(scene, previous)
+        if game.view().outcome == 'success':
+            import round_ui
+            round_ui.finish_round(scene, round_ui.SUCCESS)
         _prompt = ''
 
 

@@ -1,5 +1,6 @@
 """One round's public gameplay boundary; independent of scene reloads and BGE."""
 from dataclasses import dataclass
+from typing import Optional
 
 
 @dataclass(frozen=True)
@@ -13,6 +14,9 @@ class RoundView:
     power_unlocked: bool
     power_on: bool
     lab_open: bool
+    usb: str
+    exit_unlocked: bool
+    outcome: Optional[str]
 
 
 class EscapeRound:
@@ -29,9 +33,20 @@ class EscapeRound:
         self.power_unlocked = False
         self.power_on = False
         self.lab_open = False
+        self.usb = 'absent'
+        self.exit_unlocked = False
+        self.outcome = None
 
     def interact(self, target):
-        if self.scene == 'delta' and target == 'lab_door':
+        if self.outcome is not None:
+            return self.view()
+        if self.scene == 'delta' and target == 'exit':
+            if self.exit_unlocked:
+                self.outcome = 'success'
+                self.message = '逃脫成功'
+            else:
+                self.message = '出口門禁尚未解除，請先完成任務'
+        elif self.scene == 'delta' and target == 'lab_door':
             if self.lab_open or not self.lab_requirements():
                 self.lab_open = True
                 self.scene, self.spawn = 'lab', 'lab_inside'
@@ -54,6 +69,16 @@ class EscapeRound:
         elif self.scene == 'power' and target == 'power_panel':
             self.power_on = True
             self.message = '供電已恢復'
+        elif self.scene == 'lab' and target == 'usb' and self.usb == 'absent':
+            self.usb = 'held'
+            self.message = '取得 USB，請插入電腦'
+        elif self.scene == 'lab' and target == 'computer':
+            if self.usb in ('held', 'inserted'):
+                self.usb = 'inserted'
+                self.exit_unlocked = True
+                self.message = 'USB 已插入，出口門禁已解除'
+            else:
+                self.message = '需要 USB 才能解除出口門禁'
         elif self.scene == 'office' and target in ('key', 'crowbar'):
             if target not in self.items:
                 self.items.add(target)
@@ -64,14 +89,21 @@ class EscapeRound:
         inventory = tuple(item for item in ('key', 'crowbar') if item in self.items)
         pickups = tuple(item for item in ('key', 'crowbar')
                         if self.scene == 'office' and item not in self.items)
+        if self.usb == 'held':
+            inventory += ('usb',)
+        if self.scene == 'lab' and self.usb == 'absent':
+            pickups = ('usb',)
         objective = ('前往系辦取得鑰匙與撬棍' if len(inventory) < 2
                      else '使用鑰匙進入配電室恢復供電')
         if self.power_on and 'crowbar' in self.items:
             objective = '使用撬棍開啟實驗室入口'
         if self.lab_open:
             objective = '在實驗室尋找 USB 並操作電腦'
+        if self.exit_unlocked:
+            objective = '返回台達指定出口逃脫'
         return RoundView(self.scene, self.spawn, inventory, pickups, objective, self.message,
-                         self.power_unlocked, self.power_on, self.lab_open)
+                         self.power_unlocked, self.power_on, self.lab_open,
+                         self.usb, self.exit_unlocked, self.outcome)
 
     def lab_requirements(self):
         return tuple(condition for condition, ready in
@@ -79,6 +111,16 @@ class EscapeRound:
                      if not ready)
 
     def prompt(self, target):
+        if self.outcome is not None:
+            return ''
+        if self.scene == 'delta' and target == 'exit':
+            return 'E 從指定出口逃脫' if self.exit_unlocked else 'E 出口（門禁尚未解除）'
+        if self.scene == 'lab' and target == 'usb' and self.usb == 'absent':
+            return 'E 拾取 USB'
+        if self.scene == 'lab' and target == 'computer':
+            if self.usb == 'inserted':
+                return 'E 電腦（出口門禁已解除）'
+            return 'E 插入 USB 解除出口門禁' if self.usb == 'held' else 'E 電腦（需要 USB）'
         if self.scene == 'delta' and target == 'lab_door':
             if self.lab_open:
                 return 'E 進入實驗室'
