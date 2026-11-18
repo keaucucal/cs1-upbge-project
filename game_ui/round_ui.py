@@ -3,6 +3,7 @@
 from collections import OrderedDict
 
 import bge
+import intro
 
 UI_NAME = "Delta Round UI"
 PLAYER_NAME = "球體"
@@ -10,7 +11,7 @@ GAME_CAMERA = "REAL_Camera_Courtyard"
 TITLE_CAMERA = "REAL_Camera_Exterior"
 PHASE = "round_phase"
 RETRY_KEY = "delta_round_ui_retry"
-TITLE, PLAYING, SUCCESS, FAILURE = "title", "playing", "success", "failure"
+TITLE, INTRO, PLAYING, SUCCESS, FAILURE = "title", "intro", "playing", "success", "failure"
 LABELS = ("title", "start", "objective", "success", "failure", "retry", "menu")
 
 # Rectangles use a 1280 × 720 reference canvas with a top-left origin.
@@ -45,12 +46,14 @@ def finish_round(scene, outcome):
 
 
 class RoundUI(bge.types.KX_PythonComponent):
-    args = OrderedDict([("Development shortcuts", True)])
+    args = OrderedDict([("Development shortcuts", False)])
 
     def start(self, args):
         self.scene = bge.logic.getCurrentScene()
         self.player = self.scene.objects[PLAYER_NAME]
         self.debug = args["Development shortcuts"]
+        self.movie = None
+        self.intro_error = None
         self.shaders = None
         self.displayed_phase = None
         retry = bge.logic.globalDict.pop(RETRY_KEY, False)
@@ -68,8 +71,7 @@ class RoundUI(bge.types.KX_PythonComponent):
             TITLE_CAMERA if phase == TITLE else GAME_CAMERA
         ]
         if playing:
-            if self.displayed_phase == TITLE:
-                self.player.restorePhysics()
+            self.player.restorePhysics()
             center_mouse()
         else:
             self.player.suspendPhysics()
@@ -78,7 +80,16 @@ class RoundUI(bge.types.KX_PythonComponent):
 
     def activate(self, action):
         if action == "start":
-            self.object[PHASE] = PLAYING
+            if self.object[PHASE] != TITLE:
+                return
+            self.object[PHASE] = INTRO
+            self.intro_error = None
+            try:
+                self.movie = intro.Movie(self.scene, self.object.get(
+                    'intro_movie', '//../../../assets/opening.mp4'))
+            except Exception as error:
+                self.intro_error = str(error)
+                print('Opening playback error:', error)
         else:
             if action == "retry":
                 bge.logic.globalDict[RETRY_KEY] = True
@@ -108,6 +119,22 @@ class RoundUI(bge.types.KX_PythonComponent):
             return
         phase = self.object[PHASE]
         keys = bge.logic.keyboard.inputs
+        if phase == INTRO:
+            if self.intro_error:
+                if keys[bge.events.ESCKEY].activated:
+                    self.activate('menu')
+                return
+            try:
+                if self.movie.update(bge.logic.getRealTime(), keys[bge.events.SPACEKEY].active):
+                    self.movie = None
+                    self.object[PHASE] = PLAYING
+                    self.sync_phase()
+            except Exception as error:
+                self.movie.close()
+                self.movie = None
+                self.intro_error = str(error)
+                print('Opening playback error:', error)
+            return
         if phase == PLAYING:
             if self.debug:
                 if keys[bge.events.F6KEY].activated:
@@ -176,7 +203,31 @@ class RoundUI(bge.types.KX_PythonComponent):
             gpu.state.depth_test_set(depth)
             gpu.state.blend_set(blend)
 
+    def text(self, value, x, y, size=24):
+        import blf
+        width, height, scale, left, top = self.canvas()
+        blf.position(0, left + x * scale, height - top - y * scale, 0)
+        blf.size(0, size * scale)
+        blf.color(0, 0.94, 0.95, 0.96, 1)
+        blf.draw(0, value)
+
     def draw_screen(self, phase):
+        if phase == INTRO:
+            self.rectangle((-4096, -4096, 9472, 8912), (0, 0, 0, 1))
+            if self.intro_error:
+                self.text('Opening playback failed. Press Esc to return to menu.', 80, 330)
+                self.text(self.intro_error, 80, 370, 16)
+            elif self.movie is not None:
+                shader = self.shaders[1]
+                shader.bind()
+                shader.uniform_sampler('image', self.movie.gpu_texture)
+                self.batch(shader, 'TRI_STRIP', {
+                    'pos': self.vertices((0, 0, 1280, 720)),
+                    'texCoord': ((0, 1), (0, 0), (1, 1), (1, 0)),
+                }).draw(shader)
+                self.rectangle((400, 658, 480, 42), (0, 0, 0, 0.65))
+                self.text('Hold SPACE to skip', 516, 687)
+            return
         if phase == PLAYING:
             self.rectangle((428, 34, 424, 58), (0.025, 0.035, 0.045, 0.85))
             self.label("objective", 640, 63, 37)
