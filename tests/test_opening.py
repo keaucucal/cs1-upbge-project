@@ -14,7 +14,26 @@ class Input:
     active = False
 
 
-class Player:
+class Vector:
+    def copy(self): return self
+    def __sub__(self, other): return self
+    def __mul__(self, other): return self
+
+
+class GameObject(dict):
+    worldPosition = Vector()
+    worldOrientation = types.SimpleNamespace(col=[Vector(), Vector(), Vector()])
+    def setVisible(self, *args): pass
+    def rayCast(self, *args): return (None, None, None)
+    def suspendPhysics(self): pass
+    def restorePhysics(self): pass
+
+
+class Objects(dict):
+    def __iter__(self): return iter(self.values())
+
+
+class Player(GameObject):
     suspended = False
     def suspendPhysics(self): self.suspended = True
     def restorePhysics(self): self.suspended = False
@@ -48,9 +67,11 @@ class OpeningRound(unittest.TestCase):
         self.clock = 0
         self.player = Player()
         self.owner = {}
-        self.scene = types.SimpleNamespace(objects={'球體': self.player,
-            'Delta Round UI': self.owner, 'REAL_Camera_Courtyard': object(),
-            'REAL_Camera_Exterior': object(), 'Delta Intro Surface': object()},
+        self.scene = types.SimpleNamespace(objects=Objects({'球體': self.player,
+            'Delta Round UI': self.owner, 'REAL_Camera_Courtyard': GameObject(),
+            'REAL_Camera_Exterior': GameObject(), 'Delta Intro Surface': GameObject(),
+            'Delta Intro Camera': GameObject(),
+            'delta_start': GameObject()}),
             post_draw=[], restart=lambda: None)
         self.keys = {k: Input() for k in ('space', 'enter', 'f6', 'f7', 'escape')}
         self.audio = Audio()
@@ -67,6 +88,7 @@ class OpeningRound(unittest.TestCase):
             texture=types.SimpleNamespace(VideoFFmpeg=Video, Texture=Texture,
                 SOURCE_ERROR=-1, SOURCE_EMPTY=0, SOURCE_STOPPED=3))
         self.modules = patch.dict(sys.modules, {'bge': self.bge,
+            'mathutils': types.SimpleNamespace(Euler=lambda xyz: types.SimpleNamespace(to_matrix=lambda: xyz)),
             'aud': types.SimpleNamespace(Device=lambda: types.SimpleNamespace(play=lambda s: self.audio),
                                          Sound=lambda path: object())})
         self.modules.start()

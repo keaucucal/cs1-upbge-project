@@ -1,6 +1,6 @@
 # Opening playback — ticket #2
 
-Runtime entry: existing main-menu Start/Enter → movie → active play. Hold Space continuously for 0.8 seconds to skip; release resets the hold. Both completion paths close video/audio and restore player physics through one phase transition. Retry starts directly in play. Starting again after returning to the menu replays the movie. Development result shortcuts default to disabled. Media errors display an error and Esc-to-menu instead of silently omitting the opening.
+Runtime entry: existing main-menu Start/Enter → movie → active play. Hold Space continuously for 0.8 seconds to skip; release resets the hold. Both completion paths close video/audio and restore player physics through one phase transition. Retry starts directly in play. Starting again after returning to the menu replays the movie. Development result shortcuts default to disabled. Media errors display an error and Enter-to-menu instead of silently omitting the opening.
 
 ## Movie version audit (2026-11-18)
 
@@ -16,11 +16,13 @@ Run `python3 scripts/fetch_opening.py` from an authenticated gh environment. It 
 - `ffprobe`: H.264, 1920×1080, 30 fps, 42.100 s video; AAC stereo, 44.1 kHz, 42.121 s total.
 - `ffmpeg -v error -i assets/opening.mp4 -f null -`: full video/audio decode completed with no errors.
 - Installed UPBGE 0.50 / Blender 5.0.1 `aud.Sound(movie).specs`: `(44100.0, 2)`.
+- Isolated foreground native game: movie source started at 1920×1080, remained PLAYING after 2.005 seconds, audio playback clock advanced to 2.005 seconds, and the process exited cleanly. A native screenshot showed the actual opening frame via the dedicated camera; see `artifacts/opening-native-smoke.png`. This confirms decoded picture display and active audio playback state, but does not claim human-audited sound or a full 42-second natural transition.
+- Camera-view launch matters: set the editor VIEW_3D perspective to CAMERA (Numpad 0) before P. A perspective-viewport launch can retain its editor camera despite changing `active_camera`.
 
 ## Required runtime acceptance
 
 Build with `game_ui/build_scene.py`, open the generated blend in UPBGE 0.50, start the game (P), choose Start. Observe video and sound through natural completion, then confirm WASD/mouse/jump. Repeat and hold Space; confirm playback/audio stop and controls resume. Return to menu and restart to check replay; trigger the retained failure event and Retry to check no intro. Inspect wide/narrow windows for letterboxing and readable skip text.
 
-Actual movie GPU rendering, audible playback, control handoff and native end-of-stream remain pending until an actual UPBGE playtest records them. A decode or unit-test pass alone does not close ticket #2.
+Human-audited sound, full-scene control handoff and native end-of-stream remain pending until an actual UPBGE playtest records them. A decode or unit-test pass alone does not close ticket #2.
 
-API basis: [UPBGE video textures](https://upbge.org/docs/latest/api/bge.texture.html). Uses `Texture(..., ImageTextureNodeName)`, `VideoFFmpeg`, `Texture.gpuTexture`, and audio-master timestamps on `refresh`.
+API reference: [UPBGE video textures](https://upbge.org/docs/latest/api/bge.texture.html). The installed Jan-4 UPBGE 0.50 build differs from current 0.5x docs: `Texture(surface, 0, 0)` requires an integer texture index, and direct `Texture.gpuTexture` inspection for video is unsafe (one isolated test crashed). Runtime therefore displays `VideoFFmpeg` through an emission-textured quad and a dedicated orthographic camera, with audio-master timestamps on `refresh`; the UI draws only skip/error text and letterbox borders. It never samples the unsafe movie GPUTexture proxy.

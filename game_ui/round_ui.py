@@ -4,6 +4,7 @@ from collections import OrderedDict
 
 import bge
 import intro
+import escape_runtime
 
 UI_NAME = "Delta Round UI"
 PLAYER_NAME = "球體"
@@ -52,6 +53,7 @@ class RoundUI(bge.types.KX_PythonComponent):
         self.scene = bge.logic.getCurrentScene()
         self.player = self.scene.objects[PLAYER_NAME]
         self.debug = args["Development shortcuts"]
+        escape_runtime.reset(self.scene)
         self.movie = None
         self.intro_error = None
         self.shaders = None
@@ -68,7 +70,7 @@ class RoundUI(bge.types.KX_PythonComponent):
 
         playing = phase == PLAYING
         self.scene.active_camera = self.scene.objects[
-            TITLE_CAMERA if phase == TITLE else GAME_CAMERA
+            TITLE_CAMERA if phase == TITLE else ("Delta Intro Camera" if phase == INTRO else GAME_CAMERA)
         ]
         if playing:
             self.player.restorePhysics()
@@ -121,7 +123,7 @@ class RoundUI(bge.types.KX_PythonComponent):
         keys = bge.logic.keyboard.inputs
         if phase == INTRO:
             if self.intro_error:
-                if keys[bge.events.ESCKEY].activated:
+                if keys[bge.events.ENTERKEY].activated:
                     self.activate('menu')
                 return
             try:
@@ -136,6 +138,7 @@ class RoundUI(bge.types.KX_PythonComponent):
                 print('Opening playback error:', error)
             return
         if phase == PLAYING:
+            escape_runtime.update(self.scene)
             if self.debug:
                 if keys[bge.events.F6KEY].activated:
                     finish_round(self.scene, SUCCESS)
@@ -213,24 +216,19 @@ class RoundUI(bge.types.KX_PythonComponent):
 
     def draw_screen(self, phase):
         if phase == INTRO:
-            self.rectangle((-4096, -4096, 9472, 8912), (0, 0, 0, 1))
             if self.intro_error:
-                self.text('Opening playback failed. Press Esc to return to menu.', 80, 330)
+                self.rectangle((-4096, -4096, 9472, 8912), (0, 0, 0, 1))
+                self.text('Opening playback failed. Press Enter to return to menu.', 80, 330)
                 self.text(self.intro_error, 80, 370, 16)
             elif self.movie is not None:
-                shader = self.shaders[1]
-                shader.bind()
-                shader.uniform_sampler('image', self.movie.gpu_texture)
-                self.batch(shader, 'TRI_STRIP', {
-                    'pos': self.vertices((0, 0, 1280, 720)),
-                    'texCoord': ((0, 1), (0, 0), (1, 1), (1, 0)),
-                }).draw(shader)
+                for border in ((-4096, -4096, 4096, 9472), (1280, -4096, 4096, 9472),
+                               (0, -4096, 1280, 4096), (0, 720, 1280, 4096)):
+                    self.rectangle(border, (0, 0, 0, 1))
                 self.rectangle((400, 658, 480, 42), (0, 0, 0, 0.65))
                 self.text('Hold SPACE to skip', 516, 687)
             return
         if phase == PLAYING:
-            self.rectangle((428, 34, 424, 58), (0.025, 0.035, 0.045, 0.85))
-            self.label("objective", 640, 63, 37)
+            escape_runtime.draw_hud(self)
             return
 
         # Overscan the reference canvas so the dimmer also covers wide windows.

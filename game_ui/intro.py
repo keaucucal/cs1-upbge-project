@@ -9,6 +9,7 @@ class Movie:
         import aud
         import bge
 
+        self.camera = scene.objects["Delta Intro Camera"]
         self.texture = None
         self.audio = None
         self.source = None
@@ -22,13 +23,13 @@ class Movie:
             self.source = bge.texture.VideoFFmpeg(movie_path)
             self.source.repeat = 0
             self.texture = bge.texture.Texture(
-                scene.objects['Delta Intro Surface'], 0, 'Delta Intro Image')
+                scene.objects['Delta Intro Surface'], 0, 0)
             self.texture.source = self.source
             if not self.source.play():
                 raise RuntimeError('Opening video decoder could not start')
             self.texture.refresh(True, 0.0)
-            if not self.source.valid:
-                raise RuntimeError('Opening video has no decodable first frame')
+            if self.source.status in (bge.texture.SOURCE_ERROR, bge.texture.SOURCE_EMPTY):
+                raise RuntimeError('Opening video decoder failed to load')
             self.device = aud.Device()
             self.sound = aud.Sound(movie_path)
             self.audio = self.device.play(self.sound)
@@ -43,6 +44,7 @@ class Movie:
         import bge
         if self.closed:
             return True
+        self.camera.ortho_scale = max(16.0, 9.0 * bge.render.getWindowWidth() / max(1, bge.render.getWindowHeight()))
         self.held_since = (self.held_since if self.held_since is not None else now) if space_held else None
         if self.held_since is not None and now - self.held_since >= HOLD_TO_SKIP:
             self.close()
@@ -70,6 +72,3 @@ class Movie:
         if self.texture is not None:
             self.texture.close()
 
-    @property
-    def gpu_texture(self):
-        return self.texture.gpuTexture
