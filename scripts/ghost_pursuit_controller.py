@@ -126,7 +126,13 @@ def _cast_single_ray_skip_self(camera, player, origin_start, direction, max_dist
         obj, pt, nrm = camera.rayCast(target, origin, 0.0, "", 0, 0, 0)
         if obj is None:
             return None, None, None
-        if obj == player or obj == camera or obj.name.startswith("Reticle") or "ignore_reticle_ray" in obj:
+        if (
+            obj == player
+            or obj == camera
+            or obj.name.startswith("Reticle")
+            or obj.name == "Stairwell_Railing_Guard"
+            or "ignore_reticle_ray" in obj
+        ):
             if pt is None:
                 return None, None, None
             origin = pt + direction * 0.08
@@ -802,7 +808,14 @@ def update_ghost_walk_animation(ghost, scene, is_moving, dt):
 
 
 def disable_player_controls(player, camera):
-    """捕獲發生時，停用玩家的移動與滑鼠轉頭 Component。"""
+    """捕獲發生時，停用玩家的移動與滑鼠轉頭 Component，並歸零 Character walkDirection。"""
+    if player is not None:
+        try:
+            ch = bge.constraints.getCharacter(player)
+            if ch is not None:
+                ch.walkDirection = Vector((0.0, 0.0, 0.0))
+        except Exception:
+            pass
     for obj in (player, camera):
         if obj is None or not hasattr(obj, "components"):
             continue

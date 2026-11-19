@@ -34,6 +34,7 @@ from mathutils import Vector, Matrix
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
 NAVMESH_JSON_PATH = os.path.join(SCRIPT_DIR, "navmesh_1f_stairs_b1.json")
 CONTROLLER_SCRIPT_PATH = os.path.join(SCRIPT_DIR, "ghost_pursuit_controller.py")
+PLAYER_CONTROLLER_SCRIPT_PATH = os.path.join(SCRIPT_DIR, "character_controller_basic.py")
 GHOST_MODEL_BLEND_PATH = os.path.normpath(os.path.join(SCRIPT_DIR, "..", "3d建模", "鬼.blend"))
 
 
@@ -328,6 +329,7 @@ def optimize_scene_and_fix_collisions(scene):
     protected_names = {
         "player", "Ghost", "Ghost_Armature", "Ghost_Visual", "Ghost_Upper_Hitbox",
         "Ghost_Eye_Light", "Atrium_Upper_Floors",
+        "Stairwell_Collision_Guards", "Stairwell_Railing_Guard",
         "Navmesh", "Reticle_UI", "player_camera_firstperson", "平面",
     }
     floating_b1_junk_names = {
@@ -1039,6 +1041,65 @@ def replace_ghost_mesh_from_team_model(ghost_obj, scene):
     print(f"已建立 11 骨輕量骨架 Ghost_Armature + 強化紅眼輝光 + Ghost_Walk 走路動畫 ({len(visual_mesh.polygons):,} 面, {len(combined_mats)} 種材質)")
 
 
+def create_stairwell_collision_guards(scene):
+    """
+    為一樓↔地下一樓四段折返樓梯建立隱形平直實體碰撞護牆：
+    1. `Stairwell_Collision_Guards`（實牆護牆，同時阻擋移動與穿牆視線）：
+       - 補實一樓下樓梯左側原本僅單面薄殼的 `DarkWall__42_` / `DarkWall__40_`（並延伸涵蓋第三段樓梯左側）
+       - 平滑包覆樓梯左右／南側牆面的腰線飾條，杜絕角色與鬼貼牆爬上牆面或穿牆
+       - 封閉第二段樓梯左側下方原本通往一樓樓板下空洞的缺口，以及封閉上二樓入口
+    2. `Stairwell_Railing_Guard`（透視欄杆防墜護牆，阻擋人物與鬼掉落，但不擋準心透視視線）：
+       - 封閉中層迴廊北側欄杆與第四段樓梯左側金屬欄杆缺口
+    """
+    def _build_box_mesh_obj(name, boxes):
+        old = bpy.data.objects.get(name)
+        if old is not None:
+            old_m = old.data
+            bpy.data.objects.remove(old, do_unlink=True)
+            if old_m and old_m.users == 0:
+                bpy.data.meshes.remove(old_m)
+        bm = bmesh.new()
+        for x0, x1, y0, y1, z0, z1 in boxes:
+            cx, cy, cz = 0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.5 * (z0 + z1)
+            mat = Matrix.Translation((cx, cy, cz)) @ Matrix.Diagonal((x1 - x0, y1 - y0, z1 - z0, 1.0))
+            bmesh.ops.create_cube(bm, size=1.0, matrix=mat)
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        mesh = bpy.data.meshes.new(f"{name}_Mesh")
+        bm.to_mesh(mesh)
+        bm.free()
+        obj = bpy.data.objects.new(name, mesh)
+        scene.collection.objects.link(obj)
+        obj.game.physics_type = 'STATIC'
+        obj.game.use_collision_bounds = False
+        obj.hide_render = True
+        obj.display_type = 'WIRE'
+        return obj
+
+    solid_wall_boxes = [
+        # 1. 第一、三段樓梯左側牆（補實單面薄殼 DarkWall__42_/40_ 並向下延伸至第三段樓梯）
+        (37.22, 37.46, -24.98, -22.48, -1.20, 6.22),
+        # 2. 第一、三段樓梯右側牆（平滑包覆 DarkWall__34_/35_/39_/44_ 腰線飾條，防止貼牆爬上二樓）
+        (34.54, 34.90, -27.25, -21.92, -2.65, 6.22),
+        # 3. 樓梯間南側整面外牆（從 B1 至 1F 天花板平滑包覆 DarkWall__36_/37_/47_/41_.001）
+        (34.54, 41.04, -27.28, -26.86, -2.65, 6.22),
+        # 4. 第二段樓梯左側牆與一樓 DarkWall__43_/46_（止於 X=39.65，保留東側 1.37m 迴廊暢通）
+        (37.22, 39.65, -24.98, -24.58,  0.30, 6.22),
+        # 5. 一樓樓板下方中庭中空夾層封堵（避免從第二段樓梯左側或中層迴廊走進樓板下空洞）
+        (37.22, 39.65, -24.98, -22.48,  0.30, 3.08),
+        # 6. 封閉一樓上二樓樓梯口（貼齊 V4_Upstairs_Entrance_Closed）
+        (39.00, 39.32, -26.86, -24.58,  3.25, 6.22),
+    ]
+    railing_guard_boxes = [
+        # 7. 中層迴廊北側欄杆防墜護牆（不擋視線）
+        (34.80, 41.04, -21.15, -20.92,  0.30, 3.08),
+        # 8. 第四段樓梯左側面向地下室停車場的開放欄杆防墜護牆（不擋俯視地下室視線）
+        (37.22, 39.65, -24.98, -24.58, -2.65, 0.30),
+    ]
+    _build_box_mesh_obj("Stairwell_Collision_Guards", solid_wall_boxes)
+    _build_box_mesh_obj("Stairwell_Railing_Guard", railing_guard_boxes)
+    print("已建立樓梯間平直實體護牆 (Stairwell_Collision_Guards) 與透視欄杆護牆 (Stairwell_Railing_Guard)")
+
+
 def main():
     scene = bpy.context.scene
 
@@ -1078,6 +1139,9 @@ def main():
         if st_obj is not None:
             st_obj.game.physics_type = 'NO_COLLISION'
 
+    # 4B. 建立四段樓梯間平直防穿牆／防爬牆碰撞護牆
+    create_stairwell_collision_guards(scene)
+
     ghost.game.physics_type = 'CHARACTER'
     ghost.game.step_height = 0.30
     ghost.game.use_actor = True
@@ -1089,7 +1153,7 @@ def main():
     create_or_update_hollow_circle_reticle(camera)
     print("已建立柔和淡灰正圓準心: Reticle_UI")
 
-    # 6. 載入/更新內嵌 Python 控制器腳本 ghost_pursuit_controller.py
+    # 6. 載入/更新內嵌 Python 控制器腳本 ghost_pursuit_controller.py 與 character_controller_basic.py
     with open(CONTROLLER_SCRIPT_PATH, "r", encoding="utf-8") as f:
         script_content = f.read()
 
@@ -1098,6 +1162,16 @@ def main():
         txt = bpy.data.texts.new("ghost_pursuit_controller.py")
     txt.clear()
     txt.write(script_content)
+
+    if os.path.exists(PLAYER_CONTROLLER_SCRIPT_PATH):
+        with open(PLAYER_CONTROLLER_SCRIPT_PATH, "r", encoding="utf-8") as f:
+            player_script_content = f.read()
+        ptxt = bpy.data.texts.get("character_controller_basic.py")
+        if ptxt is None:
+            ptxt = bpy.data.texts.new("character_controller_basic.py")
+        ptxt.clear()
+        ptxt.write(player_script_content)
+        print("已同步更新玩家掃描碰撞控制器: character_controller_basic.py")
 
     # 7. 設定 Ghost 的 Logic Bricks (速度同步設為 2.42 m/s)
     bpy.ops.object.select_all(action='DESELECT')
