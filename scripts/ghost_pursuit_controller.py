@@ -146,12 +146,14 @@ def cast_reticle_ray(camera, player, max_dist=RETICLE_RAY_DISTANCE):
 
 def check_hollow_circle_direct_gaze(camera, player, ghost, center_hit_obj, max_dist=RETICLE_RAY_DISTANCE):
     """
-    空心圓準心擴大直視判定（兼具寬鬆瞄準與嚴格障礙物遮擋檢查）：
-    1. 核心遮擋檢查 (Core Line-of-Sight)：從攝影機直接向鬼的軀幹中心發射射線，
-       若中間被地下室廢車、牆壁或柱子擋住 (los_hit != ghost)，則絕對不可結凍鬼。
-    2. 空心圓範圍檢查：只要鬼未被障礙物擋住，且中心射線或空心圓環 16 條圓錐射線束中有任一條命中鬼，
-       即判定為直視 (Direct Gaze) -> 結凍。
+    空心圓準心擴大直視判定（純物理視線規則）：
+    車子就是車子、鬼就是鬼——只要空心圓範圍內（中心射線或 16 條圓錐射線束）
+    有任何一條射線直接命中鬼的任何部位（包含從廢車上方露出的頭頂或背刺，中間無遮擋），
+    即判定為直視 (Direct Gaze) -> 鬼立即結凍。
     """
+    if center_hit_obj == ghost:
+        return True
+
     cam_pos = camera.worldPosition
     to_ghost = ghost.worldPosition - cam_pos
     dist_to_ghost = to_ghost.length
@@ -168,15 +170,6 @@ def check_hollow_circle_direct_gaze(camera, player, ghost, center_hit_obj, max_d
     angular_radius = RETICLE_CONE_TAN + (0.85 / max(1.0, dist_to_ghost))
     if cos_angle < math.cos(min(1.2, angular_radius + 0.15)):
         return False
-
-    # 嚴格核心遮擋檢查：確保鬼的軀幹中心沒有躲在廢車、矮牆或柱子後面
-    los_dir = to_ghost / dist_to_ghost
-    los_hit, _, _ = _cast_single_ray_skip_self(camera, player, cam_pos, los_dir, dist_to_ghost + 1.0)
-    if los_hit != ghost:
-        return False
-
-    if center_hit_obj == ghost:
-        return True
 
     right = camera.getAxisVect((1.0, 0.0, 0.0))
     up = camera.getAxisVect((0.0, 1.0, 0.0))
