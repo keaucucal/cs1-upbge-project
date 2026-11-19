@@ -8,6 +8,7 @@ import os
 
 
 HERE = Path(__file__).resolve().parent
+PROJECT_ROOT = HERE.parent
 SCENES = HERE.parent / "3D場景/upbge測試/1027"
 SOURCE = SCENES / "台達場景UPBGE測試.blend"
 OUTPUT = SCENES / "台達場景逃脫整合.blend"
@@ -40,9 +41,12 @@ def build():
         raise RuntimeError("Open the original UPBGE test scene before building the UI copy")
 
     scene = bpy.context.scene
-    scene.objects["球體"]
+    player = scene.objects["球體"]
+    # Room aisles are built to ordinary human scale; retain height and controls.
+    player.scale.x *= .6
+    player.scale.y *= .6
     scene.objects["REAL_Camera_Exterior"]
-    scene.objects["REAL_Camera_Courtyard"]
+    scene.objects["REAL_Camera_Courtyard"].location.z = 1.25
 
     image = bpy.data.images.load(str(HERE / "labels.png"))
     image.name = "Delta UI Labels"
@@ -54,7 +58,7 @@ def build():
         if path.exists():
             script = bpy.data.texts.load(str(path))
             script.use_fake_user = True
-    build_escape.build(HERE.parent / '3d建模')
+    build_escape.build(PROJECT_ROOT / '3d建模')
 
     ui = bpy.data.objects.new("Delta Round UI", None)
     scene.collection.objects.link(ui)
@@ -63,8 +67,8 @@ def build():
     if result != {"FINISHED"} or not ui.game.components:
         raise RuntimeError("Could not register the UI component")
 
-    build_escape.property_value(ui, 'intro_movie', '//' + os.path.relpath(HERE.parent / 'assets/opening.mp4', OUTPUT.parent))
-    build_escape.property_value(ui, 'escape_font', '//' + os.path.relpath(HERE.parent / 'assets/fonts/NotoSansTC.ttf', OUTPUT.parent))
+    build_escape.property_value(ui, 'intro_movie', '//' + os.path.relpath(PROJECT_ROOT / 'assets/opening.mp4', OUTPUT.parent))
+    build_escape.property_value(ui, 'escape_font', '//' + os.path.relpath(PROJECT_ROOT / 'assets/fonts/NotoSansTC.ttf', OUTPUT.parent))
 
     gate_controls("character_controller_basic.py", "    def update(self):\n")
     gate_controls(
@@ -82,6 +86,11 @@ def build():
     # Keep embedded scripts self-contained when UPBGE's auto-reload is enabled.
     for text in bpy.data.texts:
         text.filepath = ""
+    scene.camera = scene.objects['REAL_Camera_Exterior']
+    for screen in bpy.data.screens:
+        for area in screen.areas:
+            if area.type == 'VIEW_3D':
+                area.spaces.active.region_3d.view_perspective = 'CAMERA'
     scene.game_settings.show_mouse = True
     bpy.ops.wm.save_as_mainfile(filepath=str(OUTPUT), compress=True)
 

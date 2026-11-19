@@ -138,6 +138,9 @@ class RoundUI(bge.types.KX_PythonComponent):
                 print('Opening playback error:', error)
             return
         if phase == PLAYING:
+            if keys[bge.events.MKEY].activated:
+                self.activate('menu')
+                return
             escape_runtime.update(self.scene)
             if self.debug:
                 if keys[bge.events.F6KEY].activated:
@@ -206,13 +209,20 @@ class RoundUI(bge.types.KX_PythonComponent):
             gpu.state.depth_test_set(depth)
             gpu.state.blend_set(blend)
 
-    def text(self, value, x, y, size=24):
+    def text(self, value, x, y, size=24, font=0):
         import blf
+        import gpu
+        from mathutils import Matrix
         width, height, scale, left, top = self.canvas()
-        blf.position(0, left + x * scale, height - top - y * scale, 0)
-        blf.size(0, size * scale)
-        blf.color(0, 0.94, 0.95, 0.96, 1)
-        blf.draw(0, value)
+        # BLF positions are pixels; the surrounding rectangle renderer uses NDC.
+        projection = Matrix(((2 / width, 0, 0, -1), (0, 2 / height, 0, -1),
+                             (0, 0, -1, 0), (0, 0, 0, 1)))
+        with gpu.matrix.push_pop_projection():
+            gpu.matrix.load_projection_matrix(projection)
+            blf.position(font, left + x * scale, height - top - y * scale, 0)
+            blf.size(font, max(12, size * scale))
+            blf.color(font, 0.94, 0.95, 0.96, 1)
+            blf.draw(font, value)
 
     def draw_screen(self, phase):
         if phase == INTRO:

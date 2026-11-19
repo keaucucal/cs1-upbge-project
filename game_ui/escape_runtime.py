@@ -30,7 +30,7 @@ def apply_view(scene, previous):
         player.worldAngularVelocity = (0, 0, 0)
         player.worldOrientation = scene.objects[view.spawn].worldOrientation
         camera = scene.objects['REAL_Camera_Courtyard']
-        camera.localOrientation = Euler((1.57, 0, 0)).to_matrix()
+        camera.localOrientation = Euler((1.57, 0, 3.14159265359)).to_matrix()
     for obj in scene.objects:
         if obj.get('escape_usb_inserted'):
             obj.setVisible(view.usb == 'inserted', True)
@@ -45,11 +45,22 @@ def apply_view(scene, previous):
         pickup = obj.get('escape_pickup')
         if pickup:
             visible = pickup in view.available_pickups
-            obj.setVisible(visible, True)
+            obj.setVisible(visible and not obj.get('escape_hitbox'), True)
             if visible:
                 obj.restorePhysics()
             else:
                 obj.suspendPhysics()
+
+
+def interact(scene, identity):
+    """Apply one targeted E action and synchronize the world and result screen."""
+    previous = get_round().view()
+    get_round().interact(identity)
+    apply_view(scene, previous)
+    if get_round().view().outcome == 'success':
+        import round_ui
+        round_ui.finish_round(scene, round_ui.SUCCESS)
+    return get_round().view()
 
 
 def update(scene):
@@ -64,12 +75,7 @@ def update(scene):
     room = obj.get('escape_room') if obj is not None else None
     _prompt = game.prompt(identity) if identity and room == game.view().scene else ''
     if _prompt and bge.logic.keyboard.inputs[bge.events.EKEY].activated:
-        previous = game.view()
-        game.interact(identity)
-        apply_view(scene, previous)
-        if game.view().outcome == 'success':
-            import round_ui
-            round_ui.finish_round(scene, round_ui.SUCCESS)
+        interact(scene, identity)
         _prompt = ''
 
 
@@ -87,12 +93,12 @@ def draw_hud(ui):
     names = {'key': '鑰匙', 'crowbar': '撬棍', 'usb': 'USB'}
     lines = [(view.objective, 30, 30),
              ('持有：' + ('、'.join(names[x] for x in view.inventory) or '無'), 30, 65),
-             (view.message, 30, 100), (_prompt, 470, 600)]
+             (view.message, 30, 100), (_prompt, 470, 600), ('M 回主選單', 1080, 30)]
+    ui.rectangle((16, 8, 735, 111), (.01, .02, .025, .78))
+    if _prompt:
+        ui.rectangle((440, 560, 800, 65), (.01, .02, .025, .80))
     for text, x, y in lines:
         if not text:
             continue
-        blf.position(_font, left + x * scale, height - top - y * scale, 0)
-        blf.size(_font, max(12, int(22 * scale)))
-        blf.color(_font, .95, .95, .87, 1)
-        blf.draw(_font, text)
+        ui.text(text, x, y, 22, font=_font)
     ui.rectangle((637, 357, 6, 6), (.9, .9, .8, .9))
