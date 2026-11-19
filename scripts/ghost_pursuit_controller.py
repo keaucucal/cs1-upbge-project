@@ -29,9 +29,18 @@ CAPTURE_DURATION_SEC = 1.6       # 捕獲後面向鬼停頓秒數
 ENABLE_RESTART_ON_CAPTURE = False  # 先關閉被鬼抓到後自動重新開始遊戲 (由玩家按 Esc 或後續 UI 接手)
 CAPTURE_TURN_LERP = 0.22         # 捕獲時鏡頭轉向鬼的速度插值係數
 CAPTURE_ZOOM_LENS = 23.5         # 捕獲時鏡頭微幅拉近焦距 (原為 16.5)，營造壓迫感但不放強烈 Jump Scare
-WAYPOINT_REACH_XY = 0.40         # 一般平面尋路路徑點到達半徑 (公尺)
-STAIR_NODE_REACH_XY = 0.32       # 樓梯中心線節點到達半徑 (公尺)
+WAYPOINT_REACH_XY = 0.55         # 一般平面尋路路徑點到達半徑 (公尺)
+STAIR_NODE_REACH_XY = 0.35       # 樓梯中心線節點到達半徑 (公尺)
+B1_CAR_CLEARANCE = 0.68          # 地下室廢車導航路徑點安全外推距離 (公尺)
 # --------------------------
+
+# 地下一樓 4 台廢車的世界座標水平包圍盒 (min_x, max_x, min_y, max_y)
+B1_CAR_AABBS = (
+    (34.85, 39.88, -20.98, -18.78),  # V3_Wreck_Car_02
+    (26.55, 31.85, -27.61, -25.47),  # V3_Wreck_Car_03
+    (26.60, 31.90, -20.93, -18.79),  # V3_Wreck_Car_04
+    (34.53, 39.83, -11.60, -9.46),   # V3_Wreck_Car_05
+)
 
 # 預先計算空心圓準心的圓錐取樣偏移 (內圈 8 點 + 外圈 8 點，共 16 條輔助射線 + 1 條中心射線)
 _CONE_SAMPLE_OFFSETS = []
@@ -57,7 +66,7 @@ STAIR_NODES_1F_TO_B1 = (
     (37.55, -26.05, -1.14),  # 8: 地下一樓半折返平台東側 (第四段樓梯頂)
     (40.25, -26.05, -2.63),  # 9: 地下一樓樓梯出口東南角 (第四段樓梯底)
     (40.25, -22.20, -2.63),  # 10: 地下一樓通道東側 (避開樓梯底結構)
-    (38.00, -22.20, -2.63),  # 11: 地下一樓停車場主通道連通點 (V3_Wreck_Car_02 南側空曠處)
+    (34.15, -22.00, -2.63),  # 11: 地下一樓停車場主通道連通點 (直接繞過 V3_Wreck_Car_02 南側至車西側空曠走道)
 )
 
 
@@ -215,6 +224,42 @@ def _is_in_stairwell_volume(pos_x, pos_y, foot_z):
     return False
 
 
+def _pad_waypoint_away_from_b1_cars(wx, wy, wz):
+    """將地下一樓緊貼廢車邊緣的 NavMesh 路徑點外推至少 B1_CAR_CLEARANCE 公尺，避免鬼模型轉彎時擦撞車角。"""
+    if wz > -1.5:
+        return wx, wy
+    m = B1_CAR_CLEARANCE
+    for x0, x1, y0, y1 in B1_CAR_AABBS:
+        if (x0 - m) < wx < (x1 + m) and (y0 - m) < wy < (y1 + m):
+            cx = 0.5 * (x0 + x1)
+            cy = 0.5 * (y0 + y1)
+            dx_left = abs(wx - (x0 - m))
+            dx_right = abs((x1 + m) - wx)
+            dy_south = abs(wy - (y0 - m))
+            dy_north = abs((y1 + m) - wy)
+            # 若靠近角落，同時往外側 X 與 Y 推開
+            if wx < x0 + 0.25:
+                wx = min(wx, x0 - m)
+            elif wx > x1 - 0.25:
+                wx = max(wx, x1 + m)
+            if wy < y0 + 0.25:
+                wy = min(wy, y0 - m)
+            elif wy > y1 - 0.25:
+                wy = max(wy, y1 + m)
+            # 若仍在擴張盒內，往最近的外側邊界推出
+            if (x0 - m) < wx < (x1 + m) and (y0 - m) < wy < (y1 + m):
+                min_push = min(dx_left, dx_right, dy_south, dy_north)
+                if min_push == dy_south:
+                    wy = y0 - m
+                elif min_push == dy_north:
+                    wy = y1 + m
+                elif min_push == dx_left:
+                    wx = x0 - m
+                else:
+                    wx = x1 + m
+    return wx, wy
+
+
 def _select_next_navmesh_waypoint(g_pos, g_foot_z, goal_world, navmesh):
     """呼叫 UPBGE Detour `navmesh.findPath()` 取得同一樓層繞過牆壁與廢車的下一個路徑點。"""
     start_pt = Vector((g_pos.x, g_pos.y, g_foot_z + 0.15))
@@ -228,11 +273,13 @@ def _select_next_navmesh_waypoint(g_pos, g_foot_z, goal_world, navmesh):
 
     if waypoints and len(waypoints) > 0:
         for wp in waypoints:
-            dist_xy = math.hypot(wp.x - g_pos.x, wp.y - g_pos.y)
+            wx, wy = _pad_waypoint_away_from_b1_cars(wp.x, wp.y, wp.z)
+            dist_xy = math.hypot(wx - g_pos.x, wy - g_pos.y)
             if dist_xy > WAYPOINT_REACH_XY:
-                return Vector((wp.x, wp.y, wp.z))
+                return Vector((wx, wy, wp.z))
         last = waypoints[-1]
-        return Vector((last.x, last.y, last.z))
+        lx, ly = _pad_waypoint_away_from_b1_cars(last.x, last.y, last.z)
+        return Vector((lx, ly, last.z))
     return Vector(goal_world)
 
 
