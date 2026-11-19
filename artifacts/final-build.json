@@ -1,0 +1,33 @@
+{
+  "scene": "3D場景/upbge測試/1027/台達場景逃脫整合.blend",
+  "bytes": 198976501,
+  "sha256": "fe30dc1680b5d91da0b5281669bf9123cda6c0dc173e9f21069291cfba9e14a6",
+  "embedded": {
+    "round_ui.py": {
+      "sha256": "9659640a584bb3d352590d8acab19705763a12307d8cbf78f9b91219233d5ae8",
+      "source_matches_ignoring_final_whitespace": true
+    },
+    "intro.py": {
+      "sha256": "078835164c40a395a4ba7bd456a90aa53c001cca1376367c1c62f3e4f87d16e0",
+      "source_matches_ignoring_final_whitespace": true
+    },
+    "escape_flow.py": {
+      "sha256": "01b6424e4a96d052acebe31b984aa201ff384a84584f0631fdb94c7d489a6c58",
+      "source_matches_ignoring_final_whitespace": true
+    },
+    "escape_runtime.py": {
+      "sha256": "f2bcdbc3583a3927859b46de9bd35766d58baef36fe6a63dd122fd8d26f9ab8d",
+      "source_matches_ignoring_final_whitespace": true
+    }
+  },
+  "player_dimensions": [
+    0.6808178424835205,
+    0.6808180212974548,
+    1.1346970796585083
+  ],
+  "camera_local_height": 1.25,
+  "intro_movie": "//../../../assets/opening.mp4",
+  "font": "//../../../assets/fonts/NotoSansTC.ttf",
+  "bpy_version": "5.0.1",
+  "source": "3D場景/upbge測試/1027/台達場景UPBGE測試.blend"
+}

@@ -71,4 +71,3 @@ class Movie:
             self.source.stop()
         if self.texture is not None:
             self.texture.close()
-

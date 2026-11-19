@@ -30,6 +30,24 @@ def target(obj, identity, room):
     return obj
 
 
+def pickup_hitbox(identity, room, parts, center, size):
+    """Move the existing assembled item into view; retain a generous physics target."""
+    vertices = [obj.matrix_world @ Vector(v) for obj in parts for v in obj.bound_box]
+    midpoint = Vector(tuple((min(v[i] for v in vertices) + max(v[i] for v in vertices))/2
+                            for i in range(3)))
+    delta = Vector(center) - midpoint
+    for obj in parts:
+        obj.location += delta
+        obj.game.physics_type = 'NO_COLLISION'
+        property_value(obj, 'escape_pickup', identity)
+    hitbox = block(identity + ' interaction hitbox', center, size)
+    target(hitbox, identity, room)
+    property_value(hitbox, 'escape_pickup', identity)
+    property_value(hitbox, 'escape_hitbox', identity)
+    hitbox.hide_render = True
+    return hitbox
+
+
 def marker(name, position):
     obj = bpy.data.objects.new(name, None)
     bpy.context.scene.collection.objects.link(obj)
@@ -69,14 +87,12 @@ def import_room(path, room, offset):
 
 def build_office(asset_root):
     objects = import_room(asset_root / '遊戲場景一系辦.blend', 'office', (120, 0, 0))
-    for name, obj in objects.items():
-        low = name.lower()
-        if low.startswith(('loose brass key', 'key tooth')):
-            target(obj, 'key', 'office')
-            property_value(obj, 'escape_pickup', 'key')
-        elif 'crowbar' in low:
-            target(obj, 'crowbar', 'office')
-            property_value(obj, 'escape_pickup', 'crowbar')
+    bpy.context.view_layer.update()
+    key = [o for name, o in objects.items()
+           if name.lower().startswith(('loose brass key', 'key tooth'))]
+    crowbar = [o for name, o in objects.items() if 'crowbar' in name.lower()]
+    pickup_hitbox('key', 'office', key, (121.53, 1.95, .91), (.23, .20, .16))
+    pickup_hitbox('crowbar', 'office', crowbar, (118.45, 4.31, 1.35), (.18, .24, .85))
     # Existing door is the room return target; it stays closed as a transition.
     target(objects['Door solid leaf'], 'room_return', 'office')
     marker('office_inside', (118.6, .9, .7)).rotation_euler.z = 3.14159265359
