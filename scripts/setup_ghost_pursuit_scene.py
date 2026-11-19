@@ -28,7 +28,7 @@ import re
 import json
 import math
 from collections import defaultdict
-from mathutils import Vector
+from mathutils import Vector, Matrix
 
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
@@ -327,7 +327,12 @@ def optimize_scene_and_fix_collisions(scene):
     """清理無用物件、修復廢車與全場靜態碰撞、並優化場景燈光與材質。"""
     protected_names = {
         "player", "Ghost", "Ghost_Armature", "Ghost_Visual", "Ghost_Upper_Hitbox",
+        "Ghost_Eye_Light", "Atrium_Upper_Floors",
         "Navmesh", "Reticle_UI", "player_camera_firstperson", "平面",
+    }
+    floating_b1_junk_names = {
+        "SM_Bld_Wall_Baseboard_Elevator_01_Door_L_1.001",
+        "SM_Bld_Wall_Baseboard_Elevator_01_Door_R_1.001",
     }
 
     # 0. 若為尚未刪減室外/高樓層物件的場景，執行物件清理與非接觸物 NO_COLLISION 設定
@@ -341,6 +346,9 @@ def optimize_scene_and_fix_collisions(scene):
     to_remove = []
     for obj in list(scene.objects):
         if obj.name in protected_names:
+            continue
+        if obj.name in floating_b1_junk_names:
+            to_remove.append(obj)
             continue
         low = obj.name.lower()
         if obj.type == 'LIGHT':
@@ -365,8 +373,16 @@ def optimize_scene_and_fix_collisions(scene):
         xs = [p.x for p in world_corners]
         ys = [p.y for p in world_corners]
         zs = [p.z for p in world_corners]
-        if min(zs) >= 6.45 or max(xs) < 15.0 or min(xs) > 69.0 or max(ys) < -63.0 or min(ys) > 0.0:
+        if max(xs) < 15.0 or min(xs) > 69.0 or max(ys) < -63.0 or min(ys) > 0.0:
             to_remove.append(obj)
+            continue
+        if min(zs) >= 6.45:
+            # 保留中庭向上看得到的二樓以上建築外牆與窗戶（設為 NO_COLLISION），僅刪除看不到的背面/外圍高樓層
+            in_atrium_shaft = (max(xs) >= 35.0 and min(xs) <= 53.0 and max(ys) >= -50.5 and min(ys) <= -23.0)
+            if not in_atrium_shaft:
+                to_remove.append(obj)
+                continue
+            obj.game.physics_type = 'NO_COLLISION'
             continue
 
     for obj in to_remove:
@@ -440,7 +456,7 @@ def optimize_scene_and_fix_collisions(scene):
         print("已刪除建築外多餘的預設 1000W 點光源: Light")
 
     for obj in list(scene.objects):
-        if obj.type != 'LIGHT' or obj.data is None:
+        if obj.type != 'LIGHT' or obj.data is None or obj.name == "Ghost_Eye_Light":
             continue
         d = obj.data
         # 5W~10W 的 EXIT 指示牌微光點光源關閉陰影 (每個 Point Light 陰影要渲染 6 個方向，關閉可省 30 次陰影渲染且不影響場景光影)
@@ -454,7 +470,7 @@ def optimize_scene_and_fix_collisions(scene):
             if hasattr(d, "cutoff_distance"):
                 d.cutoff_distance = 18.0
             if hasattr(d, "shadow_maximum_resolution"):
-                d.shadow_maximum_resolution = 0.006
+                d.shadow_maximum_resolution = 0.018
 
     # 5. 合併重複貼圖與材質並清理空材質槽
     plane_obj = bpy.data.objects.get("平面")
@@ -666,8 +682,8 @@ def replace_ghost_mesh_from_team_model(ghost_obj, scene):
         print("找不到鬼模型檔案，略過模型替換:", GHOST_MODEL_BLEND_PATH)
         return
 
-    # 清除舊的 Ghost_Armature / Ghost_Visual / Ghost_Upper_Hitbox
-    for old_name in ("Ghost_Visual", "Ghost_Armature", "Ghost_Upper_Hitbox"):
+    # 清除舊的 Ghost_Armature / Ghost_Visual / Ghost_Upper_Hitbox / Ghost_Eye_Light
+    for old_name in ("Ghost_Visual", "Ghost_Armature", "Ghost_Upper_Hitbox", "Ghost_Eye_Light"):
         old_ob = bpy.data.objects.get(old_name)
         if old_ob is not None:
             d = old_ob.data
@@ -677,6 +693,8 @@ def replace_ghost_mesh_from_team_model(ghost_obj, scene):
                     bpy.data.meshes.remove(d)
                 elif isinstance(d, bpy.types.Armature):
                     bpy.data.armatures.remove(d)
+                elif isinstance(d, bpy.types.Light):
+                    bpy.data.lights.remove(d)
 
     with bpy.data.libraries.load(GHOST_MODEL_BLEND_PATH, link=False) as (data_from, data_to):
         part_names = [n for n in data_from.objects if n != "Preview floor"]
@@ -777,6 +795,98 @@ def replace_ghost_mesh_from_team_model(ghost_obj, scene):
         v.co.x = (v.co.x - cx) * scale_factor * xy_tuck
         v.co.y = (v.co.y - cy) * scale_factor * xy_tuck
         v.co.z = (v.co.z - z_min_raw) * scale_factor - collider_half_h
+
+    # 強化雙眼可見度與鮮紅自發光：放大 1.38 倍並沿 +X 前移 2.8cm 脫離減面臉部遮擋，
+    # 再加上一層綁定至 Head 骨骼的柔和半透明紅光暈殼 (Ghost_Eye_Glow_Aura)
+    bm.verts.ensure_lookup_table()
+    left_eye_verts = []
+    right_eye_verts = []
+    for vi, (pname, _, _, _) in enumerate(raw_vert_info):
+        if "eye" in pname.lower():
+            v = bm.verts[vi]
+            if v.co.y > 0.03:
+                left_eye_verts.append(v)
+            else:
+                right_eye_verts.append(v)
+
+    eye_centers = []
+    for eye_group in (left_eye_verts, right_eye_verts):
+        if not eye_group:
+            continue
+        ec = sum((v.co for v in eye_group), Vector((0.0, 0.0, 0.0))) / len(eye_group)
+        new_ec = ec + Vector((0.024, 0.0, -0.004))
+        for v in eye_group:
+            v.co = new_ec + (v.co - ec) * 1.15
+        eye_centers.append(new_ec)
+
+    for mat in combined_mats:
+        if mat is not None and "eye" in mat.name.lower() and mat.node_tree:
+            for node in mat.node_tree.nodes:
+                if node.type == 'BSDF_PRINCIPLED':
+                    if "Base Color" in node.inputs:
+                        node.inputs["Base Color"].default_value = (1.0, 0.004, 0.001, 1.0)
+                    if "Emission Color" in node.inputs:
+                        node.inputs["Emission Color"].default_value = (1.0, 0.003, 0.001, 1.0)
+                    if "Emission Strength" in node.inputs:
+                        node.inputs["Emission Strength"].default_value = 14.0
+                    if "Roughness" in node.inputs:
+                        node.inputs["Roughness"].default_value = 0.12
+
+    # 建立雙眼外圍獨立柔和紅光暈材質 (半徑 3.6cm 不重疊、在 AgX 下維持飽和血紅不泛白)
+    aura_mat = bpy.data.materials.get("Ghost_Eye_Glow_Aura")
+    if aura_mat is None:
+        aura_mat = bpy.data.materials.new("Ghost_Eye_Glow_Aura")
+    aura_mat.use_backface_culling = True
+    if hasattr(aura_mat, "surface_render_method"):
+        aura_mat.surface_render_method = 'BLENDED'
+    ant = aura_mat.node_tree
+    ant.nodes.clear()
+    n_out = ant.nodes.new("ShaderNodeOutputMaterial")
+    n_mix = ant.nodes.new("ShaderNodeMixShader")
+    n_tr = ant.nodes.new("ShaderNodeBsdfTransparent")
+    n_em = ant.nodes.new("ShaderNodeEmission")
+    n_em.inputs["Color"].default_value = (1.0, 0.002, 0.001, 1.0)
+    n_em.inputs["Strength"].default_value = 6.5
+    n_lw = ant.nodes.new("ShaderNodeLayerWeight")
+    n_lw.inputs["Blend"].default_value = 0.5
+    n_sub = ant.nodes.new("ShaderNodeMath")
+    n_sub.operation = 'SUBTRACT'
+    n_sub.inputs[0].default_value = 1.0
+    n_pow = ant.nodes.new("ShaderNodeMath")
+    n_pow.operation = 'POWER'
+    n_pow.inputs[1].default_value = 3.2
+    n_mul = ant.nodes.new("ShaderNodeMath")
+    n_mul.operation = 'MULTIPLY'
+    n_mul.inputs[1].default_value = 0.72
+    ant.links.new(n_lw.outputs["Facing"], n_sub.inputs[1])
+    ant.links.new(n_sub.outputs[0], n_pow.inputs[0])
+    ant.links.new(n_pow.outputs[0], n_mul.inputs[0])
+    ant.links.new(n_mul.outputs[0], n_mix.inputs[0])
+    ant.links.new(n_tr.outputs[0], n_mix.inputs[1])
+    ant.links.new(n_em.outputs[0], n_mix.inputs[2])
+    ant.links.new(n_mix.outputs[0], n_out.inputs["Surface"])
+
+    aura_mat_idx = len(combined_mats)
+    combined_mats.append(aura_mat)
+
+    for ec in eye_centers:
+        prev_vcount = len(bm.verts)
+        res = bmesh.ops.create_uvsphere(
+            bm,
+            u_segments=16,
+            v_segments=12,
+            radius=0.036,
+            matrix=Matrix.Translation(ec + Vector((0.002, 0.0, 0.0))),
+        )
+        bm.verts.ensure_lookup_table()
+        added_verts = len(bm.verts) - prev_vcount
+        for _ in range(added_verts):
+            raw_vert_info.append(("Eye_Glow_Aura", 0.0, 0.0, 0.0))
+        halo_vset = set(res["verts"])
+        for f in bm.faces:
+            if all(v in halo_vset for v in f.verts):
+                f.material_index = aura_mat_idx
+                f.smooth = True
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
 
@@ -908,9 +1018,25 @@ def replace_ghost_mesh_from_team_model(ghost_obj, scene):
     arm_mod.object = arm_obj
     arm_mod.use_vertex_groups = True
 
-    # 4. 烘焙 32 幀恐怖走路循環動畫 Ghost_Walk
+    # 4. 掛載無陰影短距猩紅點光源 Ghost_Eye_Light，在黑暗走廊將鬼臉與附近環境映出詭異紅光
+    eye_ldata = bpy.data.lights.new("Ghost_Eye_Light_Data", type='POINT')
+    eye_ldata.color = (1.0, 0.008, 0.002)
+    eye_ldata.energy = 16.0
+    eye_ldata.shadow_soft_size = 0.10
+    eye_ldata.use_shadow = False
+    if hasattr(eye_ldata, "use_custom_distance"):
+        eye_ldata.use_custom_distance = True
+    if hasattr(eye_ldata, "cutoff_distance"):
+        eye_ldata.cutoff_distance = 5.0
+    eye_light = bpy.data.objects.new("Ghost_Eye_Light", eye_ldata)
+    scene.collection.objects.link(eye_light)
+    eye_light.parent = ghost_obj
+    eye_light.matrix_parent_inverse.identity()
+    eye_light.location = (0.49, 0.0, 1.41)
+
+    # 5. 烘焙 32 幀恐怖走路循環動畫 Ghost_Walk
     _bake_ghost_walk_action(arm_obj)
-    print(f"已建立 11 骨輕量骨架 Ghost_Armature + Ghost_Walk 走路動畫 ({len(visual_mesh.polygons):,} 面, {len(combined_mats)} 種材質)")
+    print(f"已建立 11 骨輕量骨架 Ghost_Armature + 強化紅眼輝光 + Ghost_Walk 走路動畫 ({len(visual_mesh.polygons):,} 面, {len(combined_mats)} 種材質)")
 
 
 def main():
