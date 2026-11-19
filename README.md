@@ -19,10 +19,10 @@
 
 ## 組員 / AI Agent 如何一鍵套用到自己的 `.blend` 場景
 
-因為 `.blend` 檔案超過 300 MB（超過 GitHub 單檔 100 MB 限制），組員把這個 GitHub 倉庫 clone 下來後，只要用 **UPBGE 0.50 的 `blender.exe`** 對主場景 `.blend` 執行以下一行指令，就會自動把**單一連通 `Navmesh`**、**畫面中央準心 `Reticle_UI`**、**樓梯物理修正**以及**鬼的追擊／直視結凍／捕獲腳本**全部裝進 `.blend` 並存檔：
+為避免大型二進位 `.blend` 檔膨脹 Git 歷史，主場景檔（最新檔名：`鬼_動補_1119.blend`）不直接放進 Git 倉庫。組員把這個 GitHub 倉庫 clone 下來後，只要用 **UPBGE 0.50 的 `blender.exe`** 對主場景 `.blend`（例如 `鬼_動補_1119.blend`）執行以下一行指令，就會自動把**單一連通 `Navmesh`**、**畫面中央準心 `Reticle_UI`**、**樓梯物理修正**以及**鬼的追擊／直視＋睜眼結凍／捕獲腳本**全部裝進 `.blend` 並存檔：
 
 ```powershell
-& "<你的UPBGE資料夾>\blender.exe" --background "<你的主場景.blend>" --python "cs1-upbge-project/scripts/setup_ghost_pursuit_scene.py"
+& "<你的UPBGE資料夾>\blender.exe" --background "鬼_動補_1119.blend" --python "cs1-upbge-project/scripts/setup_ghost_pursuit_scene.py"
 ```
 
 > **注意**：請務必使用 **UPBGE 0.50 (Blender 5.0.1)** 開啟與儲存 `.blend`，切勿使用一般版 Blender 5.2 存檔，否則 Blender 會清除 UPBGE 專屬的物理與遊戲控制器資料。
