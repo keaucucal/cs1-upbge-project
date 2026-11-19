@@ -104,8 +104,8 @@ def build_navmesh_from_json(scene):
 
 def setup_human_cylinder_player_and_camera(player_obj, camera_obj):
     """
-    將玩家 (`player`) 從球體改為符合人形比例的圓柱體 (直徑 0.60m / 半徑 0.30m、高 1.65m，scale=1:1:1)，
-    並將第一人稱攝影機 (`player_camera_firstperson`) 精準放置於頭部眼睛高度 (離地約 1.50m，頭頂下方 0.15m)。
+    將玩家 (`player`) 設為較修長緊湊的人形圓柱體 (直徑 0.56m / 半徑 0.28m、高 1.42m，scale=1:1:1)，
+    眼睛高度離地 1.28m，讓 2.30m 高的鬼在走廊中對玩家產生強烈的仰視壓迫感。
     """
     mesh = bpy.data.meshes.new("Player_Human_Cylinder_Mesh")
     bm = bmesh.new()
@@ -114,17 +114,15 @@ def setup_human_cylinder_player_and_camera(player_obj, camera_obj):
         cap_ends=True,
         cap_tris=False,
         segments=32,
-        radius1=0.30,
-        radius2=0.30,
-        depth=1.65,
+        radius1=0.28,
+        radius2=0.28,
+        depth=1.42,
     )
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     bm.to_mesh(mesh)
     bm.free()
     mesh.update(calc_edges=True)
 
-    # 使用開啟背面剔除 (use_backface_culling = True) 的材質：從外部看是實體人形圓柱，
-    # 從頭部內部第一人稱攝影機往外看或低頭看時完全不會被圓柱內壁擋住視線
     mat = bpy.data.materials.get("Player_Cylinder_Mat")
     if mat is None:
         mat = bpy.data.materials.new("Player_Cylinder_Mat")
@@ -141,7 +139,7 @@ def setup_human_cylinder_player_and_camera(player_obj, camera_obj):
         bpy.data.meshes.remove(old_mesh)
 
     player_obj.scale = (1.0, 1.0, 1.0)
-    player_obj.location.z = 4.10  # 腳底在 4.10 - 0.825 = 3.275m，貼齊一樓地板 Z=3.262m
+    player_obj.location.z = 3.98  # 腳底在 3.98 - 0.71 = 3.27m，貼齊一樓地板 Z=3.262m
     player_obj.game.physics_type = 'CHARACTER'
     player_obj.game.step_height = 0.30
     player_obj.game.use_actor = True
@@ -150,15 +148,15 @@ def setup_human_cylinder_player_and_camera(player_obj, camera_obj):
     if hasattr(player_obj, "visible_shadow"):
         player_obj.visible_shadow = False
 
-    # 將第一人稱攝影機精準對齊玩家頭部眼睛位置 (local Z = +0.68m -> 離腳底 1.505m)
+    # 將第一人稱攝影機精準對齊玩家頭部眼睛位置 (local Z = +0.57m -> 離腳底 1.28m，頭頂下方 0.14m)
     camera_obj.parent = player_obj
     camera_obj.matrix_parent_inverse.identity()
     camera_obj.scale = (1.0, 1.0, 1.0)
-    camera_obj.location = (0.0, 0.0, 0.68)
+    camera_obj.location = (0.0, 0.0, 0.57)
     camera_obj.rotation_euler = (math.pi * 0.5, 0.0, 0.0)
     if camera_obj.data is not None:
         camera_obj.data.sensor_fit = 'AUTO'
-    print("已將玩家改為人形圓柱體 (半徑 0.30m, 高 1.65m)，並將攝影機對齊頭部眼睛高度 (local Z=+0.68m)")
+    print("已將玩家設為緊湊人形圓柱體 (半徑 0.28m, 高 1.42m)，攝影機位於頭部眼睛高度 (離地 1.28m)")
 
 
 def normalize_camera_transform(camera_obj):
@@ -328,7 +326,7 @@ def decimate_object_mesh(obj, ratio, min_faces_to_decimate=2500):
 def optimize_scene_and_fix_collisions(scene):
     """清理無用物件、修復廢車與全場靜態碰撞、並優化場景燈光與材質。"""
     protected_names = {
-        "player", "Ghost", "Ghost_Armature", "Ghost_Visual",
+        "player", "Ghost", "Ghost_Armature", "Ghost_Visual", "Ghost_Upper_Hitbox",
         "Navmesh", "Reticle_UI", "player_camera_firstperson", "平面",
     }
 
@@ -599,50 +597,50 @@ def _bake_ghost_walk_action(arm_obj):
         s2 = math.sin(2.0 * phase)
         c2 = math.cos(2.0 * phase)
 
-        # 骨盆：隨每一步上下起伏 (沿骨盆自身 Y 軸 = 世界 +Z) 並左右搖晃
+        # 骨盆：符合真實步行重心（單腳支撐通過時最高、跨步張開時最低），讓雙腳踩實地面不懸浮也不穿地
         pb_pelvis = arm_obj.pose.bones["Pelvis"]
-        pb_pelvis.location = (0.0, 0.032 * (-c2), 0.0)
-        pb_pelvis.rotation_euler = (0.08, 0.11 * s, 0.07 * s)
+        pb_pelvis.location = (0.0, -0.032 + 0.035 * c2, 0.0)
+        pb_pelvis.rotation_euler = (0.10, 0.14 * s, 0.09 * s)
         pb_pelvis.keyframe_insert(data_path="location", frame=frame)
         pb_pelvis.keyframe_insert(data_path="rotation_euler", frame=frame)
 
-        # 脊椎：恐怖前傾撲擊感 + 與骨盆反向扭轉
+        # 脊椎：恐怖前傾壓迫感 + 與骨盆反向扭轉
         pb_spine = arm_obj.pose.bones["Spine"]
-        pb_spine.rotation_euler = (0.18 + 0.04 * c2, -0.14 * s, -0.06 * s)
+        pb_spine.rotation_euler = (0.20 + 0.05 * c2, -0.18 * s, -0.08 * s)
         pb_spine.keyframe_insert(data_path="rotation_euler", frame=frame)
 
-        # 頭部：詭異歪頭盯著獵物 + 微幅點頭抽動
+        # 頭部：詭異歪頭俯視獵物 + 抽動感
         pb_head = arm_obj.pose.bones["Head"]
-        pb_head.rotation_euler = (-0.12 + 0.05 * s2, 0.06 * s, 0.18 + 0.06 * c)
+        pb_head.rotation_euler = (-0.06 + 0.06 * s2, 0.08 * s, 0.22 + 0.08 * c)
         pb_head.keyframe_insert(data_path="rotation_euler", frame=frame)
 
-        # 左/右大腿：交替大步前後跨步 (+X 向前、-X 向後)
-        l_thigh_x = 0.44 * s + 0.05
-        r_thigh_x = -0.44 * s + 0.05
+        # 左/右大腿：大幅度交替跨步 (+X 向前、-X 向後)，遠處也能清楚看見邁腿動作
+        l_thigh_x = 0.56 * s + 0.06
+        r_thigh_x = -0.56 * s + 0.06
         arm_obj.pose.bones["Thigh.L"].rotation_euler = (l_thigh_x, 0.0, 0.0)
         arm_obj.pose.bones["Thigh.R"].rotation_euler = (r_thigh_x, 0.0, 0.0)
         arm_obj.pose.bones["Thigh.L"].keyframe_insert(data_path="rotation_euler", frame=frame)
         arm_obj.pose.bones["Thigh.R"].keyframe_insert(data_path="rotation_euler", frame=frame)
 
-        # 左/右小腿 (膝蓋只向後彎曲 -X，跨步抬腳時彎曲最大)
-        l_knee_bend = -0.10 - 0.52 * max(0.0, math.sin(phase - 0.85))
-        r_knee_bend = -0.10 - 0.52 * max(0.0, math.sin(phase + math.pi - 0.85))
+        # 左/右小腿 (膝蓋只向後彎曲 -X，跨步抬腳時明顯折疊)
+        l_knee_bend = -0.12 - 0.68 * max(0.0, math.sin(phase - 0.85))
+        r_knee_bend = -0.12 - 0.68 * max(0.0, math.sin(phase + math.pi - 0.85))
         arm_obj.pose.bones["Shin.L"].rotation_euler = (l_knee_bend, 0.0, 0.0)
         arm_obj.pose.bones["Shin.R"].rotation_euler = (r_knee_bend, 0.0, 0.0)
         arm_obj.pose.bones["Shin.L"].keyframe_insert(data_path="rotation_euler", frame=frame)
         arm_obj.pose.bones["Shin.R"].keyframe_insert(data_path="rotation_euler", frame=frame)
 
-        # 左/右上臂：與腿反向擺動，微向前伸展
-        l_arm_x = -0.26 * s + 0.24
-        r_arm_x = 0.26 * s + 0.24
-        arm_obj.pose.bones["UpperArm.L"].rotation_euler = (l_arm_x, 0.0, 0.08)
-        arm_obj.pose.bones["UpperArm.R"].rotation_euler = (r_arm_x, 0.0, -0.08)
+        # 左/右上臂：大幅度前後擺動，威嚇感十足
+        l_arm_x = -0.36 * s + 0.28
+        r_arm_x = 0.36 * s + 0.28
+        arm_obj.pose.bones["UpperArm.L"].rotation_euler = (l_arm_x, 0.0, 0.10)
+        arm_obj.pose.bones["UpperArm.R"].rotation_euler = (r_arm_x, 0.0, -0.10)
         arm_obj.pose.bones["UpperArm.L"].keyframe_insert(data_path="rotation_euler", frame=frame)
         arm_obj.pose.bones["UpperArm.R"].keyframe_insert(data_path="rotation_euler", frame=frame)
 
-        # 左/右前臂：手肘向前彎曲 (+X)，將黑曜石利爪朝前抓握逼近
-        l_fore_x = 0.52 + 0.16 * max(0.0, -s)
-        r_fore_x = 0.52 + 0.16 * max(0.0, s)
+        # 左/右前臂：手肘向前彎曲 (+X)，黑曜石利爪朝前抓握逼近
+        l_fore_x = 0.58 + 0.22 * max(0.0, -s)
+        r_fore_x = 0.58 + 0.22 * max(0.0, s)
         arm_obj.pose.bones["Forearm.L"].rotation_euler = (l_fore_x, 0.0, 0.0)
         arm_obj.pose.bones["Forearm.R"].rotation_euler = (r_fore_x, 0.0, 0.0)
         arm_obj.pose.bones["Forearm.L"].keyframe_insert(data_path="rotation_euler", frame=frame)
@@ -668,8 +666,8 @@ def replace_ghost_mesh_from_team_model(ghost_obj, scene):
         print("找不到鬼模型檔案，略過模型替換:", GHOST_MODEL_BLEND_PATH)
         return
 
-    # 清除舊的 Ghost_Armature / Ghost_Visual
-    for old_name in ("Ghost_Visual", "Ghost_Armature"):
+    # 清除舊的 Ghost_Armature / Ghost_Visual / Ghost_Upper_Hitbox
+    for old_name in ("Ghost_Visual", "Ghost_Armature", "Ghost_Upper_Hitbox"):
         old_ob = bpy.data.objects.get(old_name)
         if old_ob is not None:
             d = old_ob.data
@@ -755,24 +753,30 @@ def replace_ghost_mesh_from_team_model(ghost_obj, scene):
     zs = [v.co.z for v in bm.verts]
     cx = 0.5 * (min(xs) + max(xs))
     cy = 0.5 * (min(ys) + max(ys))
-    cz = 0.5 * (min(zs) + max(zs))
-    raw_height = max(1e-4, max(zs) - min(zs))
-    target_height = 1.46
-    scale_factor = target_height / raw_height
-    xy_tuck = 0.68
+    z_min_raw = min(zs)
+    raw_height = max(1e-4, max(zs) - z_min_raw)
+
+    # 物理碰撞圓柱高度維持 1.30m (半高 0.65m)，確保永遠順暢通過 1.66m 樓梯斜坡樓板淨空；
+    # 視覺鬼模型 + 骨架則放大至 2.30m 高大恐怖體型 (腳底對齊碰撞體底部 -0.65m，頭頂高達 +1.65m)，
+    # 比 1.28m 視角的玩家高出整整 1 公尺，營造極強的仰視壓迫感！
+    collider_height = 1.30
+    collider_half_h = collider_height * 0.5
+    visual_height = 2.30
+    scale_factor = visual_height / raw_height
+    xy_tuck = 0.84
 
     def raw_to_local(rx, ry, rz):
         rot_x, rot_y, rot_z = -ry, rx, rz
         return Vector((
             (rot_x - cx) * scale_factor * xy_tuck,
             (rot_y - cy) * scale_factor * xy_tuck,
-            (rot_z - cz) * scale_factor,
+            (rot_z - z_min_raw) * scale_factor - collider_half_h,
         ))
 
     for v in bm.verts:
         v.co.x = (v.co.x - cx) * scale_factor * xy_tuck
         v.co.y = (v.co.y - cy) * scale_factor * xy_tuck
-        v.co.z = (v.co.z - cz) * scale_factor
+        v.co.z = (v.co.z - z_min_raw) * scale_factor - collider_half_h
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
 
@@ -783,7 +787,7 @@ def replace_ghost_mesh_from_team_model(ghost_obj, scene):
     bm.free()
     visual_mesh.update(calc_edges=True)
 
-    # 1. 將 Ghost 本體替換為輕量隱形物理碰撞與準心射線圓柱 (半徑 0.36m, 高 1.46m)
+    # 1. 將 Ghost 本體設為輕量隱形物理碰撞與下半身射線圓柱 (半徑 0.36m, 高 1.30m, 底部對齊地板)
     col_mesh = bpy.data.meshes.new("Ghost_Collider_Mesh")
     cbm = bmesh.new()
     bmesh.ops.create_cone(
@@ -793,7 +797,7 @@ def replace_ghost_mesh_from_team_model(ghost_obj, scene):
         segments=16,
         radius1=0.36,
         radius2=0.36,
-        depth=target_height,
+        depth=collider_height,
     )
     cbm.to_mesh(col_mesh)
     cbm.free()
@@ -802,9 +806,37 @@ def replace_ghost_mesh_from_team_model(ghost_obj, scene):
     if old_mesh and old_mesh.users == 0:
         bpy.data.meshes.remove(old_mesh)
     ghost_obj.scale = (1.0, 1.0, 1.0)
-    ghost_obj.location.z = 4.02
+    ghost_obj.location.z = 3.262 + collider_half_h + 0.01  # 腳底貼齊一樓地板 Z=3.262m
     ghost_obj.hide_render = True
     ghost_obj.display_type = 'WIRE'
+
+    # 1B. 建立上半身／頭部專用幽靈射線感應盒 Ghost_Upper_Hitbox (use_ghost=True 不會撞樓梯天花板，
+    #     但能被空心圓準心 RayCast 命中，確保玩家抬頭看 2.30m 高大鬼的胸口與紅眼時同樣立刻結凍！)
+    upper_mesh = bpy.data.meshes.new("Ghost_Upper_Hitbox_Mesh")
+    ubm = bmesh.new()
+    bmesh.ops.create_cone(
+        ubm,
+        cap_ends=True,
+        cap_tris=False,
+        segments=12,
+        radius1=0.45,
+        radius2=0.38,
+        depth=1.25,
+    )
+    ubm.to_mesh(upper_mesh)
+    ubm.free()
+    upper_obj = bpy.data.objects.new("Ghost_Upper_Hitbox", upper_mesh)
+    scene.collection.objects.link(upper_obj)
+    upper_obj.parent = ghost_obj
+    upper_obj.matrix_parent_inverse.identity()
+    upper_obj.location = (0.0, 0.0, 1.02)  # 涵蓋局部 Z = +0.40m ~ +1.65m (離地 1.05m ~ 2.30m)
+    upper_obj.rotation_euler = (0.0, 0.0, 0.0)
+    upper_obj.scale = (1.0, 1.0, 1.0)
+    upper_obj.game.physics_type = 'STATIC'
+    upper_obj.game.use_ghost = True
+    upper_obj.game.use_collision_bounds = False
+    upper_obj.hide_render = True
+    upper_obj.display_type = 'WIRE'
 
     # 2. 建立 11 根輕量人型骨架 Ghost_Armature (掛為 Ghost 子物件)
     arm_data = bpy.data.armatures.new("Ghost_Armature_Data")

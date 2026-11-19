@@ -34,7 +34,7 @@ STAIR_NODE_REACH_XY = 0.35       # 樓梯中心線節點到達半徑 (公尺)
 B1_CAR_CLEARANCE = 0.56          # 地下室廢車導航路徑點安全外推距離 (公尺)
 WALK_ACTION_NAME = "Ghost_Walk"  # 鬼的 32 幀無縫循環走路動畫名稱
 WALK_ACTION_LENGTH = 32.0        # 走路動畫循環長度 (Frame 1 ~ 33)
-WALK_ACTION_FPS = 34.0           # 走路動畫播放速率 (配合 2.42 m/s 的步伐節奏)
+WALK_ACTION_SPEED = 1.45         # 走路動畫原生播放速率 (KX_ACTION_MODE_LOOP)
 # --------------------------
 
 # 地下一樓 4 台廢車的世界座標水平包圍盒 (min_x, max_x, min_y, max_y)
@@ -147,18 +147,27 @@ def cast_reticle_ray(camera, player, max_dist=RETICLE_RAY_DISTANCE):
     return hit_obj, hit_point, hit_normal
 
 
+def _is_ghost_hitbox(obj, ghost):
+    """判定射線命中的物件是否為鬼本體碰撞圓柱 (`Ghost`) 或高大鬼上半身／頭部射線盒 (`Ghost_Upper_Hitbox`)。"""
+    if obj is None:
+        return False
+    return obj == ghost or obj.name == "Ghost_Upper_Hitbox"
+
+
 def check_hollow_circle_direct_gaze(camera, player, ghost, center_hit_obj, max_dist=RETICLE_RAY_DISTANCE):
     """
     空心圓準心擴大直視判定（純物理視線規則）：
     車子就是車子、鬼就是鬼——只要空心圓範圍內（中心射線或 16 條圓錐射線束）
-    有任何一條射線直接命中鬼的任何部位（包含從廢車上方露出的頭頂或背刺，中間無遮擋），
+    有任何一條射線直接命中鬼的任何部位（包含 2.3m 高大鬼的上半身、頭頂或背刺，中間無遮擋），
     即判定為直視 (Direct Gaze) -> 鬼立即結凍。
     """
-    if center_hit_obj == ghost:
+    if _is_ghost_hitbox(center_hit_obj, ghost):
         return True
 
     cam_pos = camera.worldPosition
-    to_ghost = ghost.worldPosition - cam_pos
+    # 以 2.3m 鬼的胸口高度 (origin + 0.55m) 作為視角預篩參考中心
+    ghost_center = ghost.worldPosition + Vector((0.0, 0.0, 0.55))
+    to_ghost = ghost_center - cam_pos
     dist_to_ghost = to_ghost.length
     if dist_to_ghost > max_dist or dist_to_ghost < 1e-4:
         return False
@@ -168,10 +177,10 @@ def check_hollow_circle_direct_gaze(camera, player, ghost, center_hit_obj, max_d
         return False
     forward.normalize()
 
-    # 快速視角預篩：鬼不在鏡頭前方圓錐附近時直接跳過
+    # 快速視角預篩：鬼不在鏡頭前方圓錐附近時直接跳過 (考量 2.3m 身高給予充足垂直預篩張角)
     cos_angle = to_ghost.dot(forward) / dist_to_ghost
-    angular_radius = RETICLE_CONE_TAN + (0.85 / max(1.0, dist_to_ghost))
-    if cos_angle < math.cos(min(1.2, angular_radius + 0.15)):
+    angular_radius = RETICLE_CONE_TAN + (1.35 / max(1.0, dist_to_ghost))
+    if cos_angle < math.cos(min(1.4, angular_radius + 0.20)):
         return False
 
     right = camera.getAxisVect((1.0, 0.0, 0.0))
@@ -183,7 +192,7 @@ def check_hollow_circle_direct_gaze(camera, player, ghost, center_hit_obj, max_d
         ray_dir = forward + right * ox + up * oy
         ray_dir.normalize()
         hit_obj, _, _ = _cast_single_ray_skip_self(camera, player, cam_pos, ray_dir, max_dist)
-        if hit_obj == ghost:
+        if _is_ghost_hitbox(hit_obj, ghost):
             return True
 
     return False
@@ -288,8 +297,8 @@ def compute_pursuit_target(ghost, player, navmesh):
     """
     g_pos = ghost.worldPosition
     p_pos = player.worldPosition
-    g_foot_z = g_pos.z - 0.72
-    p_foot_z = p_pos.z - 0.82
+    g_foot_z = g_pos.z - 0.65
+    p_foot_z = p_pos.z - 0.71
 
     g_in_stair = _is_in_stairwell_volume(g_pos.x, g_pos.y, g_foot_z)
     p_in_stair = _is_in_stairwell_volume(p_pos.x, p_pos.y, p_foot_z)
@@ -372,34 +381,43 @@ def move_ghost_along_navmesh(ghost, player, navmesh, cont, steering, dt):
 
 def update_ghost_walk_animation(ghost, scene, is_moving, dt):
     """
-    控制 `Ghost_Armature` 播放或瞬間定格 `Ghost_Walk` 走路循環動畫：
-    - 追擊移動中 (`is_moving = True`)：推進影格，雙腿交替邁步、雙爪擺動逼近。
-    - 結凍 / 捕獲 / 副空間暫停 (`is_moving = False`)：立刻凍結在當下那一幀，
-      讓鬼硬生生停格在「半步抬腳、伸爪」的詭異姿勢。
+    使用 UPBGE 0.50 原生 `KX_ACTION_MODE_LOOP` 播放與即時停格 `Ghost_Walk` 走路動畫：
+    - 追擊移動中 (`is_moving = True`)：在狀態切換為移動時啟動原生循環播放，並從上次定格的影格無縫接續邁步。
+    - 結凍 / 捕獲 / 副空間暫停 (`is_moving = False`)：記錄當前影格並呼叫 `stopAction(0)`，
+      UPBGE 會將骨架與視覺網格瞬間定格在當下那一幀的半步姿勢，絕不彈回立正。
     """
     arm = scene.objects.get("Ghost_Armature")
     if arm is None:
         return
 
-    frame = ghost.get("_walk_frame", 1.0)
-    if is_moving:
-        frame = 1.0 + ((frame - 1.0 + dt * WALK_ACTION_FPS) % WALK_ACTION_LENGTH)
-        ghost["_walk_frame"] = frame
-
+    was_playing = ghost.get("_walk_anim_playing", False)
     try:
-        arm.playAction(
-            WALK_ACTION_NAME,
-            frame,
-            frame,
-            layer=0,
-            priority=0,
-            blendin=0.0,
-            play_mode=bge.logic.KX_ACTION_MODE_PLAY,
-            speed=0.0,
-        )
-        arm.setActionFrame(frame, 0)
-        if hasattr(arm, "update"):
-            arm.update()
+        if is_moving:
+            if not was_playing or not arm.isPlayingAction(0):
+                saved_frame = ghost.get("_walk_frame", 1.0)
+                arm.playAction(
+                    WALK_ACTION_NAME,
+                    1.0,
+                    33.0,
+                    0,
+                    0,
+                    0.0,
+                    bge.logic.KX_ACTION_MODE_LOOP,
+                    0.0,
+                    0,
+                    WALK_ACTION_SPEED,
+                )
+                arm.setActionFrame(saved_frame, 0)
+                ghost["_walk_anim_playing"] = True
+            else:
+                ghost["_walk_frame"] = arm.getActionFrame(0)
+        else:
+            if was_playing or arm.isPlayingAction(0):
+                cur_frame = arm.getActionFrame(0)
+                if 1.0 <= cur_frame <= 33.0:
+                    ghost["_walk_frame"] = cur_frame
+                arm.stopAction(0)
+                ghost["_walk_anim_playing"] = False
     except Exception:
         pass
 
@@ -430,7 +448,8 @@ def update_capture_sequence(ghost, player, camera, dt):
     if camera is not None:
         cam_pos = camera.worldPosition
         target_pos = ghost.worldPosition.copy()
-        target_pos.z += 0.25
+        # 仰視 2.30m 高大鬼的發光紅眼臉部 (origin + 1.38m) 營造強烈壓迫感
+        target_pos.z += 1.38
         look_vec = target_pos - cam_pos
         if look_vec.length > 1e-4:
             target_quat = look_vec.to_track_quat('-Z', 'Y')
@@ -552,9 +571,24 @@ def update(cont):
         _run_autotest_tick(ghost, player, camera, navmesh)
 
 
+def _sample_ghost_visual_v0(scene):
+    """在 autotest 模式下讀取 Ghost_Visual 經由 Armature 即時變形後的頂點座標，確認走路動畫真的在動。"""
+    import bpy
+    vis = scene.objects.get("Ghost_Visual")
+    if vis is None or not hasattr(vis, "blenderObject"):
+        return None
+    deps = bpy.context.evaluated_depsgraph_get()
+    ev = vis.blenderObject.evaluated_get(deps)
+    m = ev.to_mesh()
+    co = tuple(round(c, 4) for c in m.vertices[0].co) if len(m.vertices) > 0 else None
+    ev.to_mesh_clear()
+    return co
+
+
 def _run_autotest_tick(ghost, player, camera, navmesh):
     """僅在命令列傳入 `--autotest` 時執行的自動化驗收測試，一般遊玩時不會觸發。"""
     disable_player_controls(player, camera)
+    scene = bge.logic.getCurrentScene()
     tick = ghost.get("_test_tick", 0) + 1
     ghost["_test_tick"] = tick
     stage = ghost.get("_test_stage", 1)
@@ -562,26 +596,37 @@ def _run_autotest_tick(ghost, player, camera, navmesh):
     if stage == 1:
         if tick == 1:
             camera.worldOrientation = Vector((0.0, 1.0, 0.0)).to_track_quat('-Z', 'Y').to_matrix()
+            ghost["_v0_start"] = _sample_ghost_visual_v0(scene)
             print(f"[AUTOTEST Stage 1] 1F Pursuit Start: ghost={tuple(round(v, 2) for v in ghost.worldPosition)}, "
-                  f"player={tuple(round(v, 2) for v in player.worldPosition)}", flush=True)
+                  f"player={tuple(round(v, 2) for v in player.worldPosition)}, v0={ghost['_v0_start']}", flush=True)
+        elif tick == 20:
+            v0_now = _sample_ghost_visual_v0(scene)
+            v0_start = ghost.get("_v0_start")
+            v_delta = math.dist(v0_now, v0_start) if (v0_now and v0_start) else 0.0
+            arm = scene.objects.get("Ghost_Armature")
+            aframe = round(arm.getActionFrame(0), 2) if arm else None
+            print(f"[AUTOTEST Stage 1 ANIM] tick=20 anim_frame={aframe} v0={v0_now} vert_deform_delta={v_delta:.4f}m", flush=True)
+            if v_delta < 0.02:
+                print("[AUTOTEST ANIM FAIL] Ghost_Visual vertices did NOT deform!", flush=True)
+                bge.logic.endGame()
         elif tick % 60 == 0:
-            arm = bge.logic.getCurrentScene().objects.get("Ghost_Armature")
+            arm = scene.objects.get("Ghost_Armature")
             aframe = round(arm.getActionFrame(0), 2) if arm else None
             d_xy = math.hypot(ghost.worldPosition.x - player.worldPosition.x,
                               ghost.worldPosition.y - player.worldPosition.y)
             print(f"[AUTOTEST Stage 1] tick={tick} state={ghost.get('state')} "
                   f"ghost={tuple(round(v, 2) for v in ghost.worldPosition)} dist_xy={d_xy:.2f} anim_frame={aframe}", flush=True)
         if ghost.get("state") == "CAPTURED":
-            print(f"[AUTOTEST Stage 1 PASS] Ghost navigated 1F corridor and CAPTURED player at tick={tick}!", flush=True)
+            print(f"[AUTOTEST Stage 1 PASS] Animated towering Ghost navigated 1F and CAPTURED player at tick={tick}!", flush=True)
             ghost["_test_stage"] = 2
             ghost["_test_tick"] = 0
             ghost["_stair_idx"] = None
             ghost["state"] = "PURSUIT"
             player["captured"] = False
-            player.worldPosition = Vector((37.966, -15.955, 4.10))
-            ghost.worldPosition = Vector((37.966, -20.500, 4.02))
-            # 故意讓鏡頭偏離鬼的中心約 3.5 度 (測試空心圓邊緣也能成功結凍鬼！)
-            look_vec = (ghost.worldPosition + Vector((0.28, 0.0, 0.0))) - camera.worldPosition
+            player.worldPosition = Vector((37.966, -15.955, 3.98))
+            ghost.worldPosition = Vector((37.966, -20.500, 3.92))
+            # 抬頭瞄準 2.30m 高大鬼的頭部/上半身 (Z + 1.25m)，測試 Ghost_Upper_Hitbox 也能正確觸發直視結凍！
+            look_vec = (ghost.worldPosition + Vector((0.20, 0.0, 1.25))) - camera.worldPosition
             camera.worldOrientation = look_vec.to_track_quat('-Z', 'Y').to_matrix()
         elif tick > 600:
             print("[AUTOTEST Stage 1 FAIL] Timeout.", flush=True)
@@ -589,27 +634,29 @@ def _run_autotest_tick(ghost, player, camera, navmesh):
 
     elif stage == 2:
         if tick == 1:
-            look_vec = (ghost.worldPosition + Vector((0.28, 0.0, 0.0))) - camera.worldPosition
+            look_vec = (ghost.worldPosition + Vector((0.20, 0.0, 1.25))) - camera.worldPosition
             camera.worldOrientation = look_vec.to_track_quat('-Z', 'Y').to_matrix()
             ghost["_frozen_start_pos"] = tuple(ghost.worldPosition)
+            ghost["_frozen_v0"] = _sample_ghost_visual_v0(scene)
         elif tick == 25:
             moved = math.hypot(ghost.worldPosition.x - ghost["_frozen_start_pos"][0],
                                ghost.worldPosition.y - ghost["_frozen_start_pos"][1])
-            print(f"[AUTOTEST Stage 2A PASS] Hollow Circle Edge Gaze test: state={ghost.get('state')} "
-                  f"center_target={player.get('reticle_target')!r} moved={moved:.4f}m", flush=True)
+            v0_now = _sample_ghost_visual_v0(scene)
+            v0_frz = ghost.get("_frozen_v0")
+            v_delta = math.dist(v0_now, v0_frz) if (v0_now and v0_frz) else 0.0
+            print(f"[AUTOTEST Stage 2A PASS] Towering Head Gaze Freeze test: state={ghost.get('state')} "
+                  f"center_target={player.get('reticle_target')!r} moved={moved:.4f}m anim_freeze_delta={v_delta:.4f}m", flush=True)
             player.worldPosition = Vector((ghost.worldPosition.x, ghost.worldPosition.y + 0.72, player.worldPosition.z))
         elif tick >= 27:
             if ghost.get("state") == "CAPTURED":
                 print("[AUTOTEST Stage 2B PASS] Player touching FROZEN ghost triggered CAPTURE!", flush=True)
-                # Stage 2C: 測試地下室廢車 V3_Wreck_Car_02 車體實體擋住瞄準車身的射線
                 ghost["_test_stage"] = 25
                 ghost["_test_tick"] = 0
                 ghost["_stair_idx"] = None
                 ghost["state"] = "PURSUIT"
                 player["captured"] = False
-                player.worldPosition = Vector((37.36, -22.10, -1.78))
-                ghost.worldPosition = Vector((37.36, -17.50, -1.88))
-                # 瞄準車身中下段，確認實體廢車會擋住穿車射線
+                player.worldPosition = Vector((37.36, -22.10, -1.90))
+                ghost.worldPosition = Vector((37.36, -17.50, -1.96))
                 look_vec = Vector((37.36, -19.88, -1.80)) - camera.worldPosition
                 camera.worldOrientation = look_vec.to_track_quat('-Z', 'Y').to_matrix()
             elif tick > 45:
@@ -621,8 +668,7 @@ def _run_autotest_tick(ghost, player, camera, navmesh):
             look_vec = Vector((37.36, -19.88, -1.80)) - camera.worldPosition
             camera.worldOrientation = look_vec.to_track_quat('-Z', 'Y').to_matrix()
         elif tick == 5:
-            ret_obj = bge.logic.getCurrentScene().objects.get("Reticle_UI")
-            proj = camera.projection_matrix
+            ret_obj = scene.objects.get("Reticle_UI")
             print(f"[AUTOTEST Stage 2C] Car Occlusion Test: reticle_target={player.get('reticle_target')!r}, "
                   f"is_direct_gaze={ghost.get('is_direct_gaze')}, ghost_state={ghost.get('state')}, "
                   f"reticle_local_scale={tuple(round(c,3) for c in ret_obj.localScale) if ret_obj else None}, "
@@ -637,11 +683,23 @@ def _run_autotest_tick(ghost, player, camera, navmesh):
             ghost["_stair_idx"] = None
             ghost["state"] = "PURSUIT"
             player["captured"] = False
-            ghost.worldPosition = Vector((35.80, -19.50, 4.02))
-            player.worldPosition = Vector((31.00, -15.00, -1.78))
+            ghost.worldPosition = Vector((35.80, -19.50, 3.92))
+            player.worldPosition = Vector((31.00, -15.00, -1.90))
             camera.worldOrientation = Vector((0.0, 1.0, 0.0)).to_track_quat('-Z', 'Y').to_matrix()
 
     elif stage == 3:
+        if tick == 1:
+            ghost["_v0_resume_start"] = _sample_ghost_visual_v0(scene)
+        elif tick == 20:
+            v0_now = _sample_ghost_visual_v0(scene)
+            v0_res = ghost.get("_v0_resume_start")
+            v_delta = math.dist(v0_now, v0_res) if (v0_now and v0_res) else 0.0
+            arm = scene.objects.get("Ghost_Armature")
+            aframe = round(arm.getActionFrame(0), 2) if arm else None
+            print(f"[AUTOTEST Stage 3 ANIM RESUME] tick=20 anim_frame={aframe} resume_deform_delta={v_delta:.4f}m", flush=True)
+            if v_delta < 0.02:
+                print("[AUTOTEST ANIM RESUME FAIL] Walk animation did not resume after unfreeze!", flush=True)
+                bge.logic.endGame()
         if ghost.get("state") == "CAPTURED":
             print(f"[AUTOTEST Stage 3 PASS] Ghost descended all 4 stair flights to B1, "
                   f"routed around decimated cars, and CAPTURED player at tick={tick}!", flush=True)
@@ -657,7 +715,10 @@ def _run_autotest_tick(ghost, player, camera, navmesh):
             bge.logic.endGame()
 
     elif stage == 4:
+        if ghost.get("_test_done"):
+            return
         if ghost.get("state") == "CAPTURED":
+            ghost["_test_done"] = True
             fps = bge.logic.getAverageFrameRate()
             print(f"[AUTOTEST Stage 4 PASS] Ghost climbed all 4 stair flights from B1 to 1F "
                   f"and CAPTURED player at tick={tick}! (Avg FPS: {fps:.1f})", flush=True)
