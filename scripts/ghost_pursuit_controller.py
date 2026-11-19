@@ -32,6 +32,9 @@ CAPTURE_ZOOM_LENS = 23.5         # 捕獲時鏡頭微幅拉近焦距 (原為 16.
 WAYPOINT_REACH_XY = 0.52         # 一般平面尋路路徑點到達半徑 (公尺)
 STAIR_NODE_REACH_XY = 0.35       # 樓梯中心線節點到達半徑 (公尺)
 B1_CAR_CLEARANCE = 0.56          # 地下室廢車導航路徑點安全外推距離 (公尺)
+WALK_ACTION_NAME = "Ghost_Walk"  # 鬼的 32 幀無縫循環走路動畫名稱
+WALK_ACTION_LENGTH = 32.0        # 走路動畫循環長度 (Frame 1 ~ 33)
+WALK_ACTION_FPS = 34.0           # 走路動畫播放速率 (配合 2.42 m/s 的步伐節奏)
 # --------------------------
 
 # 地下一樓 4 台廢車的世界座標水平包圍盒 (min_x, max_x, min_y, max_y)
@@ -367,6 +370,40 @@ def move_ghost_along_navmesh(ghost, player, navmesh, cont, steering, dt):
         ghost.applyMovement((dir_x * step, dir_y * step, 0.0), False)
 
 
+def update_ghost_walk_animation(ghost, scene, is_moving, dt):
+    """
+    控制 `Ghost_Armature` 播放或瞬間定格 `Ghost_Walk` 走路循環動畫：
+    - 追擊移動中 (`is_moving = True`)：推進影格，雙腿交替邁步、雙爪擺動逼近。
+    - 結凍 / 捕獲 / 副空間暫停 (`is_moving = False`)：立刻凍結在當下那一幀，
+      讓鬼硬生生停格在「半步抬腳、伸爪」的詭異姿勢。
+    """
+    arm = scene.objects.get("Ghost_Armature")
+    if arm is None:
+        return
+
+    frame = ghost.get("_walk_frame", 1.0)
+    if is_moving:
+        frame = 1.0 + ((frame - 1.0 + dt * WALK_ACTION_FPS) % WALK_ACTION_LENGTH)
+        ghost["_walk_frame"] = frame
+
+    try:
+        arm.playAction(
+            WALK_ACTION_NAME,
+            frame,
+            frame,
+            layer=0,
+            priority=0,
+            blendin=0.0,
+            play_mode=bge.logic.KX_ACTION_MODE_PLAY,
+            speed=0.0,
+        )
+        arm.setActionFrame(frame, 0)
+        if hasattr(arm, "update"):
+            arm.update()
+    except Exception:
+        pass
+
+
 def disable_player_controls(player, camera):
     """捕獲發生時，停用玩家的移動與滑鼠轉頭 Component。"""
     for obj in (player, camera):
@@ -462,11 +499,13 @@ def update(cont):
     if player.get("in_subspace", False) or bge.logic.globalDict.get("in_subspace", False):
         ghost["state"] = "PAUSED_IN_SUBSPACE"
         stop_ghost_horizontal_motion(ghost, cont, steering)
+        update_ghost_walk_animation(ghost, scene, False, dt)
         return
 
     # 2. 若已觸發捕獲，執行死亡鏡頭轉向與重開倒數
     if ghost.get("state") == "CAPTURED":
         stop_ghost_horizontal_motion(ghost, cont, steering)
+        update_ghost_walk_animation(ghost, scene, False, dt)
         if "--autotest" in sys.argv:
             _run_autotest_tick(ghost, player, camera, navmesh)
             return
@@ -492,19 +531,22 @@ def update(cont):
         player["captured"] = True
         bge.logic.globalDict["player_captured"] = True
         stop_ghost_horizontal_motion(ghost, cont, steering)
+        update_ghost_walk_animation(ghost, scene, False, dt)
         if "--autotest" in sys.argv:
             _run_autotest_tick(ghost, player, camera, navmesh)
             return
         update_capture_sequence(ghost, player, camera, dt)
         return
 
-    # 5. 結凍 (Frozen) vs. 追擊 (Pursuit) 狀態切換
+    # 5. 結凍 (Frozen) vs. 追擊 (Pursuit) 狀態切換與走路動畫同步
     if is_direct_gaze:
         ghost["state"] = "FROZEN"
         stop_ghost_horizontal_motion(ghost, cont, steering)
+        update_ghost_walk_animation(ghost, scene, False, dt)
     else:
         ghost["state"] = "PURSUIT"
         move_ghost_along_navmesh(ghost, player, navmesh, cont, steering, dt)
+        update_ghost_walk_animation(ghost, scene, True, dt)
 
     if "--autotest" in sys.argv:
         _run_autotest_tick(ghost, player, camera, navmesh)

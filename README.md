@@ -4,6 +4,7 @@
 
 ## 文件與目錄結構
 
+- **[CHANGELOG.md](./CHANGELOG.md)**：完整版本更新日誌（組員必看：詳列鬼走路動畫、3D 鬼模型、空心圓準心、人形圓柱玩家與效能優化項目）。
 - [GLOSSARY.md](./GLOSSARY.md)：核心領域詞彙表（定義 **玩家**、**鬼**、**準心**、**直視**、**追擊**、**結凍**、**捕獲**、**主空間**、**副空間**）。
 - [docs/adr/0001-subspace-scene-suspension.md](./docs/adr/0001-subspace-scene-suspension.md)：主空間與副空間採用獨立 Scene 搭配 `suspend()/resume()` 切換的架構決策。
 - [docs/adr/0002-unified-connected-navmesh-across-1f-and-b1.md](./docs/adr/0002-unified-connected-navmesh-across-1f-and-b1.md)：從一樓大廳、四段折返樓梯與地下一樓停車場（含 4 台廢車障礙物）重建單一連通三角形 `Navmesh` 的架構決策。

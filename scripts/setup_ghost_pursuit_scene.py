@@ -327,7 +327,10 @@ def decimate_object_mesh(obj, ratio, min_faces_to_decimate=2500):
 
 def optimize_scene_and_fix_collisions(scene):
     """清理無用物件、修復廢車與全場靜態碰撞、並優化場景燈光與材質。"""
-    protected_names = {"player", "Ghost", "Navmesh", "Reticle_UI", "player_camera_firstperson", "平面"}
+    protected_names = {
+        "player", "Ghost", "Ghost_Armature", "Ghost_Visual",
+        "Navmesh", "Reticle_UI", "player_camera_firstperson", "平面",
+    }
 
     # 0. 若為尚未刪減室外/高樓層物件的場景，執行物件清理與非接觸物 NO_COLLISION 設定
     chairs = sorted(
@@ -487,15 +490,195 @@ def optimize_scene_and_fix_collisions(scene):
     print(f"已修正 {fixed_bounds_count} 個偏移碰撞盒物件；合併 {merged_i} 張重複貼圖與 {merged_m} 個重複材質。")
 
 
+def _compute_shadow_body_weights(x_raw, y_raw, z_raw):
+    """
+    依據 `Shadow_Body` 原始 A-Pose 解剖座標計算 11 根輕量骨骼的平滑權重。
+    回傳 {bone_name: weight} (已正規化總和為 1.0)。
+    """
+    w = defaultdict(float)
+
+    def smoothstep(edge0, edge1, x):
+        t = max(0.0, min(1.0, (x - edge0) / (edge1 - edge0)))
+        return t * t * (3.0 - 2.0 * t)
+
+    # 1. 下半身 (Z < 1.48): 左右腿完全分離 (|x| > 0.08)，依高度平滑過渡骨盆 -> 大腿 -> 小腿
+    if z_raw < 1.48:
+        side = "L" if x_raw < 0.0 else "R"
+        # 手臂垂落至 Z=1.10..1.48 且位於外側 (|x| > 0.56) 時歸屬前臂/上臂
+        if abs(x_raw) > 0.56 and z_raw > 0.90:
+            arm_t = smoothstep(1.85, 2.25, z_raw)
+            w[f"Forearm.{side}"] = 1.0 - arm_t
+            w[f"UpperArm.{side}"] = arm_t
+        else:
+            pelvis_t = smoothstep(1.22, 1.48, z_raw)
+            leg_w = 1.0 - pelvis_t
+            knee_t = smoothstep(0.60, 0.88, z_raw)
+            w["Pelvis"] += pelvis_t
+            w[f"Thigh.{side}"] += leg_w * knee_t
+            w[f"Shin.{side}"] += leg_w * (1.0 - knee_t)
+    else:
+        # 2. 上半身 (Z >= 1.48): 區分外側雙臂 vs. 中央軀幹/頭部
+        abs_x = abs(x_raw)
+        side = "L" if x_raw < 0.0 else "R"
+        # 隨高度微調肩膀分界 X (Z=1.5 時手臂在 |x|>0.48，Z=2.6 時肩膀在 |x|>0.34)
+        arm_start_x = 0.48 - 0.14 * smoothstep(1.50, 2.60, z_raw)
+        arm_blend = smoothstep(arm_start_x, arm_start_x + 0.16, abs_x) if z_raw < 2.82 else 0.0
+
+        if arm_blend > 0.0:
+            elbow_t = smoothstep(1.98, 2.30, z_raw)
+            w[f"UpperArm.{side}"] += arm_blend * elbow_t
+            w[f"Forearm.{side}"] += arm_blend * (1.0 - elbow_t)
+
+        core_w = 1.0 - arm_blend
+        if core_w > 0.0:
+            if z_raw >= 2.60:
+                head_t = smoothstep(2.60, 2.88, z_raw)
+                w["Head"] += core_w * head_t
+                w["Spine"] += core_w * (1.0 - head_t)
+            else:
+                spine_t = smoothstep(1.48, 1.78, z_raw)
+                w["Spine"] += core_w * spine_t
+                w["Pelvis"] += core_w * (1.0 - spine_t)
+
+    total = sum(w.values())
+    if total <= 1e-6:
+        return {"Spine": 1.0}
+    return {k: v / total for k, v in w.items() if v > 1e-4}
+
+
+def _rigid_bone_for_part(part_name):
+    """為非主體的裝飾配件 (紅眼、黑曜石利爪、背刺、腳爪等) 指定剛性骨骼，避免變形拉扯。"""
+    low = part_name.lower()
+    if "eye" in low:
+        return "Head"
+    if low.startswith("l_claw") or low == "hook thumb":
+        return "Forearm.L"
+    if low.startswith("r_claw") or low.startswith("hook thumb."):
+        return "Forearm.R"
+    if low.startswith("toe claw"):
+        if any(low.endswith(s) for s in (".003", ".004", ".005")):
+            return "Shin.R"
+        return "Shin.L"
+    if low == "elbow thorn":
+        return "UpperArm.L"
+    if low.startswith("elbow thorn."):
+        return "UpperArm.R"
+    if "hip wisp" in low:
+        return "Pelvis"
+    if "shoulder thorn" in low or "back_tendril" in low:
+        return "Spine"
+    return None
+
+
+def _bake_ghost_walk_action(arm_obj):
+    """
+    為 `Ghost_Armature` 建立 32 幀無縫循環的恐怖走路動畫 (`Ghost_Walk`, Frame 1..33)。
+    所有骨骼 roll 已對齊 +X 前方，因此：
+    - Upward bones (Pelvis, Spine, Head): X=前傾, Y=左右轉, Z=左右歪斜
+    - Downward bones (Thigh, Shin, UpperArm, Forearm): +X=向前擺, -X=向後擺
+    """
+    old_act = bpy.data.actions.get("Ghost_Walk")
+    if old_act is not None:
+        bpy.data.actions.remove(old_act)
+
+    bpy.ops.object.select_all(action='DESELECT')
+    arm_obj.select_set(True)
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode='POSE')
+
+    for pb in arm_obj.pose.bones:
+        pb.rotation_mode = 'XYZ'
+        pb.location = (0.0, 0.0, 0.0)
+        pb.rotation_euler = (0.0, 0.0, 0.0)
+
+    # 關鍵幀採樣 (每 2 幀取樣一次，確保正弦步伐與膝蓋彎曲流暢且首尾 Frame 1 == Frame 33 無縫接軌)
+    for frame in range(1, 34, 2):
+        phase = ((frame - 1) / 32.0) * (2.0 * math.pi)
+        s = math.sin(phase)
+        c = math.cos(phase)
+        s2 = math.sin(2.0 * phase)
+        c2 = math.cos(2.0 * phase)
+
+        # 骨盆：隨每一步上下起伏 (沿骨盆自身 Y 軸 = 世界 +Z) 並左右搖晃
+        pb_pelvis = arm_obj.pose.bones["Pelvis"]
+        pb_pelvis.location = (0.0, 0.032 * (-c2), 0.0)
+        pb_pelvis.rotation_euler = (0.08, 0.11 * s, 0.07 * s)
+        pb_pelvis.keyframe_insert(data_path="location", frame=frame)
+        pb_pelvis.keyframe_insert(data_path="rotation_euler", frame=frame)
+
+        # 脊椎：恐怖前傾撲擊感 + 與骨盆反向扭轉
+        pb_spine = arm_obj.pose.bones["Spine"]
+        pb_spine.rotation_euler = (0.18 + 0.04 * c2, -0.14 * s, -0.06 * s)
+        pb_spine.keyframe_insert(data_path="rotation_euler", frame=frame)
+
+        # 頭部：詭異歪頭盯著獵物 + 微幅點頭抽動
+        pb_head = arm_obj.pose.bones["Head"]
+        pb_head.rotation_euler = (-0.12 + 0.05 * s2, 0.06 * s, 0.18 + 0.06 * c)
+        pb_head.keyframe_insert(data_path="rotation_euler", frame=frame)
+
+        # 左/右大腿：交替大步前後跨步 (+X 向前、-X 向後)
+        l_thigh_x = 0.44 * s + 0.05
+        r_thigh_x = -0.44 * s + 0.05
+        arm_obj.pose.bones["Thigh.L"].rotation_euler = (l_thigh_x, 0.0, 0.0)
+        arm_obj.pose.bones["Thigh.R"].rotation_euler = (r_thigh_x, 0.0, 0.0)
+        arm_obj.pose.bones["Thigh.L"].keyframe_insert(data_path="rotation_euler", frame=frame)
+        arm_obj.pose.bones["Thigh.R"].keyframe_insert(data_path="rotation_euler", frame=frame)
+
+        # 左/右小腿 (膝蓋只向後彎曲 -X，跨步抬腳時彎曲最大)
+        l_knee_bend = -0.10 - 0.52 * max(0.0, math.sin(phase - 0.85))
+        r_knee_bend = -0.10 - 0.52 * max(0.0, math.sin(phase + math.pi - 0.85))
+        arm_obj.pose.bones["Shin.L"].rotation_euler = (l_knee_bend, 0.0, 0.0)
+        arm_obj.pose.bones["Shin.R"].rotation_euler = (r_knee_bend, 0.0, 0.0)
+        arm_obj.pose.bones["Shin.L"].keyframe_insert(data_path="rotation_euler", frame=frame)
+        arm_obj.pose.bones["Shin.R"].keyframe_insert(data_path="rotation_euler", frame=frame)
+
+        # 左/右上臂：與腿反向擺動，微向前伸展
+        l_arm_x = -0.26 * s + 0.24
+        r_arm_x = 0.26 * s + 0.24
+        arm_obj.pose.bones["UpperArm.L"].rotation_euler = (l_arm_x, 0.0, 0.08)
+        arm_obj.pose.bones["UpperArm.R"].rotation_euler = (r_arm_x, 0.0, -0.08)
+        arm_obj.pose.bones["UpperArm.L"].keyframe_insert(data_path="rotation_euler", frame=frame)
+        arm_obj.pose.bones["UpperArm.R"].keyframe_insert(data_path="rotation_euler", frame=frame)
+
+        # 左/右前臂：手肘向前彎曲 (+X)，將黑曜石利爪朝前抓握逼近
+        l_fore_x = 0.52 + 0.16 * max(0.0, -s)
+        r_fore_x = 0.52 + 0.16 * max(0.0, s)
+        arm_obj.pose.bones["Forearm.L"].rotation_euler = (l_fore_x, 0.0, 0.0)
+        arm_obj.pose.bones["Forearm.R"].rotation_euler = (r_fore_x, 0.0, 0.0)
+        arm_obj.pose.bones["Forearm.L"].keyframe_insert(data_path="rotation_euler", frame=frame)
+        arm_obj.pose.bones["Forearm.R"].keyframe_insert(data_path="rotation_euler", frame=frame)
+
+    bpy.ops.object.mode_set(mode='OBJECT')
+    act = arm_obj.animation_data.action
+    act.name = "Ghost_Walk"
+    act.use_fake_user = True
+    return act
+
+
 def replace_ghost_mesh_from_team_model(ghost_obj, scene):
     """
-    從小組 GitHub 的 `3d建模/鬼.blend` 載入鬼的 3D 模型 (Shadow_Body、黑曜石爪、紅眼、背刺等)，
-    合併為單一高效率 Mesh (保留全部 3 種材質)，將正面朝向 +X 軸 (對齊尋路轉向軸)，
-    並縮放為適合通過 1.66m 樓梯斜坡淨空與走廊門框的尺寸 (高約 1.46m、寬約 1.12m)。
+    方案 2：
+    1. 將 `Ghost` 本體設為輕量隱形碰撞與射線圓柱 (半徑 0.36m, 高 1.46m, hide_render=True)，
+       確保樓梯與廢車物理順暢，且空心圓準心射線穩定命中 `Ghost`。
+    2. 從小組 GitHub 的 `3d建模/鬼.blend` 載入鬼的 3D 模型，合併並對 Shadow_Body 減面至 ~1 萬面，
+       建立 11 根輕量人型骨架 `Ghost_Armature` (掛為 Ghost 子物件) 與視覺網格 `Ghost_Visual` (NO_COLLISION)。
+    3. 綁定平滑解剖權重並烘焙 32 幀無縫走路動畫 `Ghost_Walk`，追擊時邁步走路、被直視時瞬間定格在半步姿勢。
     """
     if not os.path.exists(GHOST_MODEL_BLEND_PATH):
         print("找不到鬼模型檔案，略過模型替換:", GHOST_MODEL_BLEND_PATH)
         return
+
+    # 清除舊的 Ghost_Armature / Ghost_Visual
+    for old_name in ("Ghost_Visual", "Ghost_Armature"):
+        old_ob = bpy.data.objects.get(old_name)
+        if old_ob is not None:
+            d = old_ob.data
+            bpy.data.objects.remove(old_ob, do_unlink=True)
+            if d and d.users == 0:
+                if isinstance(d, bpy.types.Mesh):
+                    bpy.data.meshes.remove(d)
+                elif isinstance(d, bpy.types.Armature):
+                    bpy.data.armatures.remove(d)
 
     with bpy.data.libraries.load(GHOST_MODEL_BLEND_PATH, link=False) as (data_from, data_to):
         part_names = [n for n in data_from.objects if n != "Preview floor"]
@@ -514,15 +697,15 @@ def replace_ghost_mesh_from_team_model(ghost_obj, scene):
 
     bpy.context.view_layer.update()
 
-    # 對高達 5 萬面的 Shadow_Body 適度減面至 22% (~1.1 萬面)，維持細節同時確保遊戲流暢
+    # 對高達 5 萬面的 Shadow_Body 適度減面至 18% (~9,000 面)，確保即時骨骼蒙皮高效流暢
     for ob in imported_meshes:
-        if "shadow_body" in ob.name.lower() and len(ob.data.polygons) > 15000:
-            decimate_object_mesh(ob, ratio=0.22, min_faces_to_decimate=10000)
+        if "shadow_body" in ob.name.lower() and len(ob.data.polygons) > 12000:
+            decimate_object_mesh(ob, ratio=0.18, min_faces_to_decimate=10000)
 
-    # 收集所有材質並合併所有部位頂點/面到單一 bmesh
     combined_mats = []
     mat_to_idx = {}
     bm = bmesh.new()
+    raw_vert_info = []  # 記錄每個頂點的 (part_name, raw_x, raw_y, raw_z) 供精準權重綁定
 
     for ob in imported_meshes:
         mesh = ob.data
@@ -541,6 +724,7 @@ def replace_ghost_mesh_from_team_model(ghost_obj, scene):
             w_co = mw @ v.co
             # 原始模型正面(紅眼)朝向 -Y，繞 Z 軸逆時針旋轉 +90 度: (x, y, z) -> (-y, x, z) 使其正面朝向 +X
             bm.verts.new((-w_co.y, w_co.x, w_co.z))
+            raw_vert_info.append((ob.name, w_co.x, w_co.y, w_co.z))
         bm.verts.ensure_lookup_table()
 
         for p in mesh.polygons:
@@ -551,7 +735,6 @@ def replace_ghost_mesh_from_team_model(ghost_obj, scene):
             except ValueError:
                 pass
 
-    # 清理匯入的暫存物件
     for ob in imported_meshes:
         m = ob.data
         bpy.data.objects.remove(ob, do_unlink=True)
@@ -567,7 +750,6 @@ def replace_ghost_mesh_from_team_model(ghost_obj, scene):
         bm.free()
         return
 
-    # 計算包圍盒並等比例縮放至高度 1.46m (確保小於樓梯斜坡樓板 1.66m 垂直淨空，且雙臂寬約 1.12m)
     xs = [v.co.x for v in bm.verts]
     ys = [v.co.y for v in bm.verts]
     zs = [v.co.z for v in bm.verts]
@@ -577,31 +759,126 @@ def replace_ghost_mesh_from_team_model(ghost_obj, scene):
     raw_height = max(1e-4, max(zs) - min(zs))
     target_height = 1.46
     scale_factor = target_height / raw_height
+    xy_tuck = 0.68
+
+    def raw_to_local(rx, ry, rz):
+        rot_x, rot_y, rot_z = -ry, rx, rz
+        return Vector((
+            (rot_x - cx) * scale_factor * xy_tuck,
+            (rot_y - cy) * scale_factor * xy_tuck,
+            (rot_z - cz) * scale_factor,
+        ))
 
     for v in bm.verts:
-        # 水平方向略微收攏雙臂展開寬度 (0.68x)，使碰撞圓柱直徑約 0.76m (半徑 0.38m)，
-        # 在保持高挑恐怖身形的同時，能順暢通過地下室廢車與東牆之間的 1.14m 通道及樓梯轉角
-        v.co.x = (v.co.x - cx) * scale_factor * 0.68
-        v.co.y = (v.co.y - cy) * scale_factor * 0.68
+        v.co.x = (v.co.x - cx) * scale_factor * xy_tuck
+        v.co.y = (v.co.y - cy) * scale_factor * xy_tuck
         v.co.z = (v.co.z - cz) * scale_factor
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
 
-    new_ghost_mesh = bpy.data.meshes.new("Ghost_Shadow_Model_Mesh")
+    visual_mesh = bpy.data.meshes.new("Ghost_Visual_Mesh")
     for mat in combined_mats:
-        new_ghost_mesh.materials.append(mat)
-    bm.to_mesh(new_ghost_mesh)
+        visual_mesh.materials.append(mat)
+    bm.to_mesh(visual_mesh)
     bm.free()
-    new_ghost_mesh.update(calc_edges=True)
+    visual_mesh.update(calc_edges=True)
 
+    # 1. 將 Ghost 本體替換為輕量隱形物理碰撞與準心射線圓柱 (半徑 0.36m, 高 1.46m)
+    col_mesh = bpy.data.meshes.new("Ghost_Collider_Mesh")
+    cbm = bmesh.new()
+    bmesh.ops.create_cone(
+        cbm,
+        cap_ends=True,
+        cap_tris=False,
+        segments=16,
+        radius1=0.36,
+        radius2=0.36,
+        depth=target_height,
+    )
+    cbm.to_mesh(col_mesh)
+    cbm.free()
     old_mesh = ghost_obj.data
-    ghost_obj.data = new_ghost_mesh
+    ghost_obj.data = col_mesh
     if old_mesh and old_mesh.users == 0:
         bpy.data.meshes.remove(old_mesh)
-
     ghost_obj.scale = (1.0, 1.0, 1.0)
-    ghost_obj.location.z = 4.02  # 腳底貼齊一樓地板 (3.262 + 0.73 = 3.992)
-    print(f"已替換 Ghost 為小組鬼模型: {len(new_ghost_mesh.polygons):,} 面, {len(combined_mats)} 種材質")
+    ghost_obj.location.z = 4.02
+    ghost_obj.hide_render = True
+    ghost_obj.display_type = 'WIRE'
+
+    # 2. 建立 11 根輕量人型骨架 Ghost_Armature (掛為 Ghost 子物件)
+    arm_data = bpy.data.armatures.new("Ghost_Armature_Data")
+    arm_obj = bpy.data.objects.new("Ghost_Armature", arm_data)
+    scene.collection.objects.link(arm_obj)
+    arm_obj.parent = ghost_obj
+    arm_obj.matrix_parent_inverse.identity()
+    arm_obj.location = (0.0, 0.0, 0.0)
+    arm_obj.rotation_euler = (0.0, 0.0, 0.0)
+    arm_obj.scale = (1.0, 1.0, 1.0)
+    arm_obj.game.physics_type = 'NO_COLLISION'
+
+    bpy.ops.object.select_all(action='DESELECT')
+    arm_obj.select_set(True)
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode='EDIT')
+
+    bone_specs = [
+        # (name, parent_name, raw_head, raw_tail)
+        ("Pelvis",     None,         ( 0.00,  0.00, 1.38), ( 0.00,  0.00, 1.65)),
+        ("Spine",      "Pelvis",     ( 0.00,  0.00, 1.65), ( 0.00,  0.00, 2.66)),
+        ("Head",       "Spine",      ( 0.00, -0.02, 2.66), ( 0.00, -0.05, 3.30)),
+        ("Thigh.L",    "Pelvis",     (-0.28, -0.02, 1.40), (-0.36, -0.04, 0.72)),
+        ("Shin.L",     "Thigh.L",    (-0.36, -0.04, 0.72), (-0.39, -0.08, 0.08)),
+        ("Thigh.R",    "Pelvis",     ( 0.28, -0.02, 1.40), ( 0.36, -0.04, 0.72)),
+        ("Shin.R",     "Thigh.R",    ( 0.36, -0.04, 0.72), ( 0.39, -0.08, 0.08)),
+        ("UpperArm.L", "Spine",      (-0.42, -0.01, 2.58), (-0.74, -0.05, 2.12)),
+        ("Forearm.L",  "UpperArm.L", (-0.74, -0.05, 2.12), (-0.95, -0.18, 1.25)),
+        ("UpperArm.R", "Spine",      ( 0.42, -0.01, 2.58), ( 0.74, -0.05, 2.12)),
+        ("Forearm.R",  "UpperArm.R", ( 0.74, -0.05, 2.12), ( 0.95, -0.18, 1.25)),
+    ]
+
+    eb_map = {}
+    for bname, parent_name, r_head, r_tail in bone_specs:
+        eb = arm_data.edit_bones.new(bname)
+        eb.head = raw_to_local(*r_head)
+        eb.tail = raw_to_local(*r_tail)
+        eb.align_roll(Vector((1.0, 0.0, 0.0)))  # 統一將所有骨骼 +Z 對齊鬼的前方 (+X)
+        if parent_name is not None:
+            eb.parent = eb_map[parent_name]
+            eb.use_connect = (bname in ("Spine", "Head", "Shin.L", "Shin.R", "Forearm.L", "Forearm.R"))
+        eb_map[bname] = eb
+
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+    # 3. 建立視覺網格物件 Ghost_Visual，掛在 Ghost_Armature 底下並綁定 11 根骨骼權重
+    visual_obj = bpy.data.objects.new("Ghost_Visual", visual_mesh)
+    scene.collection.objects.link(visual_obj)
+    visual_obj.parent = arm_obj
+    visual_obj.matrix_parent_inverse.identity()
+    visual_obj.location = (0.0, 0.0, 0.0)
+    visual_obj.rotation_euler = (0.0, 0.0, 0.0)
+    visual_obj.scale = (1.0, 1.0, 1.0)
+    visual_obj.game.physics_type = 'NO_COLLISION'
+    visual_obj.game.use_actor = False
+    visual_obj.game.use_collision_bounds = False
+
+    vgroups = {bname: visual_obj.vertex_groups.new(name=bname) for bname, _, _, _ in bone_specs}
+    for v_idx, (part_name, rx, ry, rz) in enumerate(raw_vert_info):
+        rigid_bone = _rigid_bone_for_part(part_name)
+        if rigid_bone is not None:
+            vgroups[rigid_bone].add([v_idx], 1.0, 'REPLACE')
+        else:
+            weights = _compute_shadow_body_weights(rx, ry, rz)
+            for bname, weight in weights.items():
+                vgroups[bname].add([v_idx], weight, 'REPLACE')
+
+    arm_mod = visual_obj.modifiers.new(name="Armature", type='ARMATURE')
+    arm_mod.object = arm_obj
+    arm_mod.use_vertex_groups = True
+
+    # 4. 烘焙 32 幀恐怖走路循環動畫 Ghost_Walk
+    _bake_ghost_walk_action(arm_obj)
+    print(f"已建立 11 骨輕量骨架 Ghost_Armature + Ghost_Walk 走路動畫 ({len(visual_mesh.polygons):,} 面, {len(combined_mats)} 種材質)")
 
 
 def main():
