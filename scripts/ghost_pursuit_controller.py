@@ -564,6 +564,13 @@ def _run_autotest_tick(ghost, player, camera, navmesh):
             camera.worldOrientation = Vector((0.0, 1.0, 0.0)).to_track_quat('-Z', 'Y').to_matrix()
             print(f"[AUTOTEST Stage 1] 1F Pursuit Start: ghost={tuple(round(v, 2) for v in ghost.worldPosition)}, "
                   f"player={tuple(round(v, 2) for v in player.worldPosition)}", flush=True)
+        elif tick % 60 == 0:
+            arm = bge.logic.getCurrentScene().objects.get("Ghost_Armature")
+            aframe = round(arm.getActionFrame(0), 2) if arm else None
+            d_xy = math.hypot(ghost.worldPosition.x - player.worldPosition.x,
+                              ghost.worldPosition.y - player.worldPosition.y)
+            print(f"[AUTOTEST Stage 1] tick={tick} state={ghost.get('state')} "
+                  f"ghost={tuple(round(v, 2) for v in ghost.worldPosition)} dist_xy={d_xy:.2f} anim_frame={aframe}", flush=True)
         if ghost.get("state") == "CAPTURED":
             print(f"[AUTOTEST Stage 1 PASS] Ghost navigated 1F corridor and CAPTURED player at tick={tick}!", flush=True)
             ghost["_test_stage"] = 2
