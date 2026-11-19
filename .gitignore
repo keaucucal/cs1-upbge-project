@@ -1,0 +1,13 @@
+.DS_Store
+*.blend
+*.blend[0-9]*
+*.mov
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+.scratch/
+
+!/3d建模/*.blend
+/3d建模/台達場景.blend
