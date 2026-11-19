@@ -4,6 +4,7 @@
 
 ## 文件與目錄結構
 
+- **[鬼_動補_1119.blend](./鬼_動補_1119.blend)**：最新台達館主場景檔（87.6 MB，已整合鬼走路動畫、單一連通 Navmesh、樓梯護牆、中庭高樓層與鏡頭閉眼追蹤控制器）。
 - **[CHANGELOG.md](./CHANGELOG.md)**：完整版本更新日誌（組員必看：詳列鏡頭閉眼追蹤、樓梯護牆修復、鬼走路動畫、3D 鬼模型與效能優化項目）。
 - [GLOSSARY.md](./GLOSSARY.md)：核心領域詞彙表（定義 **玩家**、**鬼**、**準心**、**直視**、**睜眼／閉眼**、**追擊**、**結凍**、**捕獲**、**主空間**、**副空間**）。
 - [docs/adr/0001-subspace-scene-suspension.md](./docs/adr/0001-subspace-scene-suspension.md)：主空間與副空間採用獨立 Scene 搭配 `suspend()/resume()` 切換的架構決策。
@@ -11,21 +12,27 @@
 - [docs/adr/0003-sidecar-webcam-eye-tracking-via-udp.md](./docs/adr/0003-sidecar-webcam-eye-tracking-via-udp.md)：採用獨立背景鏡頭追蹤 Sidecar + 本機 UDP 與暖機等待／優雅降級的架構決策。
 - [scripts/ghost_pursuit_controller.py](./scripts/ghost_pursuit_controller.py)：執行期控制器（負責全圖跨樓層追擊、準心射線檢測、直視＋睜眼結凍、碰撞捕獲、鏡頭 Sidecar 橋接與副空間暫停）。
 - [scripts/eye_tracker_daemon.py](./scripts/eye_tracker_daemon.py)：獨立背景攝影機閉眼追蹤行程（MediaPipe Face Landmarker + OpenCV + 本機 UDP）。
+- [scripts/models/face_landmarker.task](./scripts/models/face_landmarker.task)：MediaPipe 離線人臉閉眼偵測模型（已內附於倉庫，組員免手動下載）。
 - [scripts/install_eye_tracker.cmd](./scripts/install_eye_tracker.cmd)：組員 Windows 一鍵安裝腳本（自動建立 `.eye_venv` 並安裝 `opencv-python` 與 `mediapipe`）。
 - [scripts/navmesh_1f_stairs_b1.json](./scripts/navmesh_1f_stairs_b1.json)：已修復為 100% 單一連通區塊（497 個三角形）的一樓＋樓梯＋地下一樓導航網格幾何資料。
-- [scripts/setup_ghost_pursuit_scene.py](./scripts/setup_ghost_pursuit_scene.py)：跨電腦可攜式一鍵安裝腳本（不依賴任何個人電腦絕對路徑）。
+- [scripts/setup_ghost_pursuit_scene.py](./scripts/setup_ghost_pursuit_scene.py)：跨電腦可攜式一鍵安裝腳本（若需套用到組員自己的其他 `.blend` 檔時使用）。
 
 ---
 
-## 組員 / AI Agent 如何一鍵套用到自己的 `.blend` 場景
+## 組員 3 步驟直接開玩（含鏡頭動作捕捉）
 
-為避免大型二進位 `.blend` 檔膨脹 Git 歷史，主場景檔（最新檔名：`鬼_動補_1119.blend`）不直接放進 Git 倉庫。組員把這個 GitHub 倉庫 clone 下來後，只要用 **UPBGE 0.50 的 `blender.exe`** 對主場景 `.blend`（例如 `鬼_動補_1119.blend`）執行以下一行指令，就會自動把**單一連通 `Navmesh`**、**畫面中央準心 `Reticle_UI`**、**樓梯物理修正**以及**鬼的追擊／直視＋睜眼結凍／捕獲腳本**全部裝進 `.blend` 並存檔：
-
-```powershell
-& "<你的UPBGE資料夾>\blender.exe" --background "鬼_動補_1119.blend" --python "cs1-upbge-project/scripts/setup_ghost_pursuit_scene.py"
-```
+1. **拉取最新倉庫**（`git clone` 或 `git pull`）：主場景 `鬼_動補_1119.blend`、動捕腳本 `scripts/eye_tracker_daemon.py` 與人臉模型 `scripts/models/face_landmarker.task` 都會一次全部拿到。
+2. **首次安裝鏡頭套件（只需做一次）**：確認電腦已安裝 Python 3.11 或 3.12 後，雙擊執行 [`scripts/install_eye_tracker.cmd`](./scripts/install_eye_tracker.cmd)，自動建立獨立虛擬環境 `.eye_venv` 並安裝 `opencv-python` 與 `mediapipe`（若未安裝或沒鏡頭，遊戲仍會自動降級回純準心模式且可按住 `B` 鍵模擬閉眼）。
+3. **用 UPBGE 0.50 開啟 [`鬼_動補_1119.blend`](./鬼_動補_1119.blend) 並按 `P`**：等待 2～5 秒淡黃準心暖機完成即可開始遊玩！
 
 > **注意**：請務必使用 **UPBGE 0.50 (Blender 5.0.1)** 開啟與儲存 `.blend`，切勿使用一般版 Blender 5.2 存檔，否則 Blender 會清除 UPBGE 專屬的物理與遊戲控制器資料。
+
+### （選用）套用腳本到組員自己的其他 `.blend` 檔
+如果組員是基於自己另外編輯的 `.blend` 檔需要同步最新程式與 NavMesh，可執行：
+
+```powershell
+& "<你的UPBGE資料夾>\blender.exe" --background "<你的主場景.blend>" --python "cs1-upbge-project/scripts/setup_ghost_pursuit_scene.py"
+```
 
 ---
 

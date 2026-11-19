@@ -6,17 +6,20 @@ echo ============================================================
 echo   Delta Building Horror Game - Eye Tracker Setup (.eye_venv)
 echo ============================================================
 
-where python >nul 2>nul
-if errorlevel 1 (
-    echo [ERROR] Python 3.11 or 3.12 not found in PATH.
-    echo Please install Python 3.12 and check "Add Python to PATH".
+set "PY_CMD="
+py -3.12 -c "import sys" >nul 2>nul && set "PY_CMD=py -3.12"
+if not defined PY_CMD (py -3.11 -c "import sys" >nul 2>nul && set "PY_CMD=py -3.11")
+if not defined PY_CMD (where python >nul 2>nul && set "PY_CMD=python")
+if not defined PY_CMD (
+    echo [ERROR] Python 3.11 or 3.12 not found.
+    echo Please install Python 3.12 from https://www.python.org/downloads/ and check "Add Python to PATH".
     pause
     exit /b 1
 )
 
 if not exist ".eye_venv\Scripts\python.exe" (
-    echo [1/3] Creating virtual environment .eye_venv ...
-    python -m venv ".eye_venv"
+    echo [1/3] Creating virtual environment .eye_venv using %PY_CMD% ...
+    %PY_CMD% -m venv ".eye_venv"
     if errorlevel 1 (
         echo [ERROR] Failed to create .eye_venv.
         pause
