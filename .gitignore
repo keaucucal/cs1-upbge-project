@@ -8,6 +8,7 @@ __pycache__/
 .env.*
 !.env.example
 .scratch/
+.eye_venv/
 
 !/3d建模/*.blend
 /3d建模/台達場景.blend

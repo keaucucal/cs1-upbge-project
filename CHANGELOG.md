@@ -4,6 +4,33 @@
 
 ---
 
+## [2026-11-19] 新增鏡頭動作捕捉閉眼解除結凍機制（獨立背景 Sidecar + UDP）
+
+### ✨ 新增功能 (Features)
+- **「直視 ＋ 睜眼」雙重結凍規則**：
+  - 保留「**直視 (Direct Gaze)**」為準心框住鬼且無障礙物遮擋；新增「**睜眼 (Eyes Open)**」與「**閉眼 (Eyes Closed)**」狀態。
+  - 唯有**直視且睜眼**時鬼才會結凍（`FROZEN`）；玩家只要雙眼同時閉合持續 `>= 0.10s`（或連續 `>= 0.50s` 偵測不到人臉／遮擋鏡頭），結凍立即失效並恢復鬼的追擊（`PURSUIT`），重新睜眼瞬間即刻再次定格。
+- **獨立背景鏡頭追蹤行程（Sidecar + 本機 UDP，零干擾 UPBGE 主迴圈）**：
+  - 新增 [`scripts/eye_tracker_daemon.py`](./scripts/eye_tracker_daemon.py) 與離線模型 [`scripts/models/face_landmarker.task`](./scripts/models/face_landmarker.task)（約 `3.58 MB`，透過記憶體緩衝讀取免疫中文資料夾路徑問題），使用 MediaPipe Face Landmarker（`eyeBlinkLeft` / `eyeBlinkRight`，預設雙眼門檻 `0.45`）於獨立虛擬環境 `.eye_venv` 執行，經本機 UDP（`39511` 狀態 / `39512` 指令）即時回傳給 UPBGE。
+  - 在 UPBGE 按 `P` 啟動遊戲時**自動背景開啟鏡頭**（`CREATE_NO_WINDOW` 不搶遊戲焦點）；未安裝 `.eye_venv` 或無鏡頭時於 `< 0.5s` 內自動優雅降級回純準心結凍模式。
+- **暖機開局等待、即時 `Esc` 關閉鏡頭與準心顏色視覺回饋**：
+  - **暖機暫停 (`WARMING_UP`)**：鏡頭與模型暖機期間（約 2～5 秒，最長寬限 10 秒）鬼與玩家（`player["warmup_hold"] = True`）皆暫停在原地，不偷襲開局，待鏡頭就緒後同步正式開局。
+  - **離開立刻釋放鏡頭**：按 `Esc` 結束遊戲時立即送出 UDP `quit` 指令（並輔以 `scene.onRemove`、`atexit`、父行程存活檢查與 `0.60s` 心跳逾時），約 `0.6s` 內關閉攝影機燈號。
+  - **準心顏色回饋 (`Reticle_UI` Object Info Color)**：睜眼／純準心模式維持柔和淡灰 `(0.38, 0.38, 0.38)`；暖機等待中呈柔和淡黃 `(0.85, 0.78, 0.25)`；閉眼或偵測不到臉時轉為暗紅警示 `(0.88, 0.12, 0.10)`（畫面本身不黑屏）。
+- **遊戲內快捷鍵 & 組員一鍵安裝與介面**：
+  - `F9`：開關攝影機預覽小視窗（預設隱藏，含即時閉眼分數與門檻顯示）。
+  - `[` / `]`：即時調高靈敏度（門檻 `-0.05`）／調高寬容度（門檻 `+0.05`，適用戴眼鏡或暗房）。
+  - **按住 `B`**：模擬閉眼測試鍵（有無攝影機皆可隨時測試閉眼解凍）。
+  - 新增組員 Windows 一鍵安裝腳本 [`scripts/install_eye_tracker.cmd`](./scripts/install_eye_tracker.cmd)（建立 `.eye_venv` 並安裝 `opencv-python` 與 `mediapipe`，已加入 `.gitignore`）。
+  - 新增組員可讀接口：`player["eyes_open"]`、`bge.logic.globalDict["eyes_open"]`、`eye_tracker_active`、`eye_blink_scores`；`enter_subspace()` / `exit_subspace()` 自動送出 `pause_heartbeat` / `resume_heartbeat` 維持鏡頭待命免重暖機。
+  - 新增 `--eyetest` 5 階段實機 UDP 整合測試與實機攝影機煙霧測試，全數通過。
+
+### 📚 文件更新 (Docs)
+- 更新 [GLOSSARY.md](./GLOSSARY.md)（新增「睜眼 / 閉眼」，更新「追擊 / 結凍」定義）。
+- 新增 [docs/adr/0003-sidecar-webcam-eye-tracking-via-udp.md](./docs/adr/0003-sidecar-webcam-eye-tracking-via-udp.md)。
+
+---
+
 ## [2026-11-19] 修復一樓下樓梯左側穿牆／爬牆 Bug（樓梯護牆＋玩家掃描碰撞控制器）
 
 ### 🐛 樓梯碰撞與玩家移動修復

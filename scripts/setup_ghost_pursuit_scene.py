@@ -220,13 +220,16 @@ def create_or_update_hollow_circle_reticle(camera_obj):
     nodes = mat.node_tree.nodes
     links = mat.node_tree.links
     nodes.clear()
+    obj_info = nodes.new(type="ShaderNodeObjectInfo")
     emis = nodes.new(type="ShaderNodeEmission")
-    # 柔和淡灰色，在曝光 +0.7 下呈現不刺眼的淡灰圓環
+    # 改由 Object Info -> Color 驅動，執行期可直接透過 reticle.color 即時切換淡灰／淡黃暖機／暗紅閉眼警示
     emis.inputs["Color"].default_value = (0.38, 0.38, 0.38, 1.0)
-    emis.inputs["Strength"].default_value = 0.45
+    emis.inputs["Strength"].default_value = 0.55
     out = nodes.new(type="ShaderNodeOutputMaterial")
+    links.new(obj_info.outputs["Color"], emis.inputs["Color"])
     links.new(emis.outputs["Emission"], out.inputs["Surface"])
     mesh.materials.append(mat)
+    reticle.color = (0.38, 0.38, 0.38, 1.0)
 
     reticle.parent = camera_obj
     reticle.matrix_parent_inverse.identity()

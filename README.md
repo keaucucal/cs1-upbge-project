@@ -4,12 +4,15 @@
 
 ## 文件與目錄結構
 
-- **[CHANGELOG.md](./CHANGELOG.md)**：完整版本更新日誌（組員必看：詳列鬼走路動畫、3D 鬼模型、空心圓準心、人形圓柱玩家與效能優化項目）。
-- [GLOSSARY.md](./GLOSSARY.md)：核心領域詞彙表（定義 **玩家**、**鬼**、**準心**、**直視**、**追擊**、**結凍**、**捕獲**、**主空間**、**副空間**）。
+- **[CHANGELOG.md](./CHANGELOG.md)**：完整版本更新日誌（組員必看：詳列鏡頭閉眼追蹤、樓梯護牆修復、鬼走路動畫、3D 鬼模型與效能優化項目）。
+- [GLOSSARY.md](./GLOSSARY.md)：核心領域詞彙表（定義 **玩家**、**鬼**、**準心**、**直視**、**睜眼／閉眼**、**追擊**、**結凍**、**捕獲**、**主空間**、**副空間**）。
 - [docs/adr/0001-subspace-scene-suspension.md](./docs/adr/0001-subspace-scene-suspension.md)：主空間與副空間採用獨立 Scene 搭配 `suspend()/resume()` 切換的架構決策。
 - [docs/adr/0002-unified-connected-navmesh-across-1f-and-b1.md](./docs/adr/0002-unified-connected-navmesh-across-1f-and-b1.md)：從一樓大廳、四段折返樓梯與地下一樓停車場（含 4 台廢車障礙物）重建單一連通三角形 `Navmesh` 的架構決策。
-- [scripts/ghost_pursuit_controller.py](./scripts/ghost_pursuit_controller.py)：執行期控制器（負責全圖跨樓層追擊、準心射線檢測、直視結凍、碰撞捕獲與副空間暫停）。
-- [scripts/navmesh_1f_stairs_b1.json](./scripts/navmesh_1f_stairs_b1.json)：已修復為 100% 單一連通區塊（492 個三角形）的一樓＋樓梯＋地下一樓導航網格幾何資料。
+- [docs/adr/0003-sidecar-webcam-eye-tracking-via-udp.md](./docs/adr/0003-sidecar-webcam-eye-tracking-via-udp.md)：採用獨立背景鏡頭追蹤 Sidecar + 本機 UDP 與暖機等待／優雅降級的架構決策。
+- [scripts/ghost_pursuit_controller.py](./scripts/ghost_pursuit_controller.py)：執行期控制器（負責全圖跨樓層追擊、準心射線檢測、直視＋睜眼結凍、碰撞捕獲、鏡頭 Sidecar 橋接與副空間暫停）。
+- [scripts/eye_tracker_daemon.py](./scripts/eye_tracker_daemon.py)：獨立背景攝影機閉眼追蹤行程（MediaPipe Face Landmarker + OpenCV + 本機 UDP）。
+- [scripts/install_eye_tracker.cmd](./scripts/install_eye_tracker.cmd)：組員 Windows 一鍵安裝腳本（自動建立 `.eye_venv` 並安裝 `opencv-python` 與 `mediapipe`）。
+- [scripts/navmesh_1f_stairs_b1.json](./scripts/navmesh_1f_stairs_b1.json)：已修復為 100% 單一連通區塊（497 個三角形）的一樓＋樓梯＋地下一樓導航網格幾何資料。
 - [scripts/setup_ghost_pursuit_scene.py](./scripts/setup_ghost_pursuit_scene.py)：跨電腦可攜式一鍵安裝腳本（不依賴任何個人電腦絕對路徑）。
 
 ---
@@ -49,3 +52,17 @@ ghost_pursuit_controller.enter_subspace(subspace_scene_name="Office_Subspace")
 # 離開副空間回到主空間：恢復主空間 (Scene.resume())
 ghost_pursuit_controller.exit_subspace(main_scene_name="Scene", subspace_scene=current_subspace_scene)
 ```
+
+### 3. 鏡頭動作捕捉閉眼追蹤（Webcam Eye Tracking）
+- **組員一鍵安裝**：雙擊執行 [`scripts/install_eye_tracker.cmd`](./scripts/install_eye_tracker.cmd)（僅需一次，自動建立獨立虛擬環境 `.eye_venv` 並安裝 `opencv-python` 與 `mediapipe`，不會動到 UPBGE 內建 Python）。未安裝或電腦沒有鏡頭時，遊戲會自動降級回純準心結凍模式，不會報錯或閃退。
+- **遊戲啟動與操作快捷鍵**：
+  - 在 UPBGE 按 `P` 啟動遊戲時會自動背景開啟鏡頭；暖機期間（約 2～5 秒）準心呈現**淡黃色**，玩家與鬼同步原地等待不偷襲。
+  - `F9`：開關鏡頭預覽小視窗（預設隱藏）。
+  - `[` / `]`：即時調高靈敏度（門檻 `-0.05`）／提高寬容度（門檻 `+0.05`）。
+  - **按住 `B`**：模擬閉眼測試鍵（無鏡頭也能隨時驗證閉眼解凍）。
+  - `Esc`：結束遊戲並立即關閉攝影機釋放裝置。
+- **組員可讀狀態接口**：
+  - `player["eyes_open"]` / `bge.logic.globalDict["eyes_open"]`（`bool`：目前是否判定為睜眼）
+  - `bge.logic.globalDict["eye_tracker_active"]`（`bool`：攝影機追蹤是否啟用中）
+  - `bge.logic.globalDict["eye_blink_scores"]`（`(blink_l, blink_r)` 雙眼閉合度 `0.0 ~ 1.0`）
+  - `enter_subspace()` / `exit_subspace()` 會自動維持鏡頭待命不重啟，回到主空間零暖機延遲。

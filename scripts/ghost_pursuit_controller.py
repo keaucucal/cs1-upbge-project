@@ -7,15 +7,22 @@
 - 鬼 (Ghost): `Ghost` 物件，具備全圖感知，沿 `Navmesh` 跨一樓大廳、樓梯與地下一樓停車場追擊玩家
 - 準心 (Reticle): 固定於第一人稱畫面正中央的空心圓環 (`Reticle_UI`)
 - 直視 (Direct Gaze): 空心圓準心範圍框住鬼的本體（圓心或圓環內射線束直接命中 `Ghost`，中間無牆壁、廢車等障礙物遮擋）
-- 結凍 (Frozen): 鬼受直視時完全停止移動，但仍保有捕獲判定
-- 追擊 (Pursuit): 鬼未受直視時，沿 `Navmesh` 最短路徑以略快於玩家的速度逼近玩家
-- 捕獲 (Capture): 鬼與玩家碰撞接觸（不論追擊或結凍狀態），鎖定玩家操作、鏡頭拉近轉向鬼並重置本局
+- 睜眼 (Eyes Open) / 閉眼 (Eyes Closed): 透過獨立背景鏡頭行程 (`eye_tracker_daemon.py` + 本機 UDP) 偵測玩家雙眼開合
+- 結凍 (Frozen): 鬼同時受到玩家直視且處於睜眼狀態時完全停止移動，但仍保有捕獲判定
+- 追擊 (Pursuit): 鬼未同時受直視且睜眼時，沿 `Navmesh` 最短路徑以略快於玩家的速度逼近玩家
+- 捕獲 (Capture): 鬼與玩家碰撞接觸（不論追擊或結凍狀態），鎖定玩家操作、鏡頭拉近轉向鬼
 - 主空間 (Main Space) / 副空間 (Sub-space): 進入副空間時可呼叫 `enter_subspace()` 暫停主空間
 """
 
 import bge
+import os
 import sys
+import json
 import math
+import time
+import socket
+import atexit
+import subprocess
 from mathutils import Vector, Matrix
 
 
@@ -35,6 +42,17 @@ B1_CAR_CLEARANCE = 0.56          # 地下室廢車導航路徑點安全外推距
 WALK_ACTION_NAME = "Ghost_Walk"  # 鬼的 32 幀無縫循環走路動畫名稱
 WALK_ACTION_LENGTH = 32.0        # 走路動畫循環長度 (Frame 1 ~ 33)
 WALK_ACTION_SPEED = 1.45         # 走路動畫原生播放速率 (KX_ACTION_MODE_LOOP)
+
+# 鏡頭閉眼追蹤 Sidecar (ADR-0003) 參數設定
+ENABLE_WEBCAM_EYE_TRACKER = True
+EYE_TRACKER_STATUS_PORT = 39511
+EYE_TRACKER_CMD_PORT = 39512
+EYE_TRACKER_WARMUP_TIMEOUT_SEC = 10.0  # 攝影機與模型暖機最長等待秒數 (於首幀渲染後起算)，逾時自動降級回純準心模式
+EYE_TRACKER_PING_INTERVAL_SEC = 0.15   # 送給背景程式的心跳間隔
+EYE_TRACKER_LINK_LOST_SEC = 2.0        # 執行中若超過此秒數完全收不到封包，自動優雅降級為睜眼
+RETICLE_COLOR_OPEN = (0.38, 0.38, 0.38, 1.0)     # 睜眼／純準心模式：柔和淡灰
+RETICLE_COLOR_WARMUP = (0.85, 0.78, 0.25, 1.0)   # 鏡頭暖機準備中：柔和淡黃
+RETICLE_COLOR_CLOSED = (0.88, 0.12, 0.10, 1.0)   # 閉眼／偵測不到人臉：暗紅警示
 # --------------------------
 
 # 地下一樓 4 台廢車的世界座標水平包圍盒 (min_x, max_x, min_y, max_y)
@@ -86,11 +104,326 @@ STAIR_NODES_1F_TO_B1 = (
 )
 
 
+_EYE_BRIDGE = None
+_EYE_BRIDGE_SCENE_ID = None
+
+
+class _EyeTrackerBridge:
+    """
+    管理背景鏡頭閉眼追蹤 Sidecar (`eye_tracker_daemon.py`) 與本機 UDP 非阻塞通訊：
+    - 遊戲按 P 啟動時自動尋找 `.eye_venv` 與 `eye_tracker_daemon.py` 並無黑窗啟動
+    - 暖機期間回報 `warming_up = True`，待收到第一筆 `ready` 封包後立刻放行正式開局
+    - 若無鏡頭、未安裝 `.eye_venv` 或逾時 6 秒未就緒，自動優雅降級為純準心結凍模式
+    - 玩家按 Esc 或遊戲結束時立刻送出 `quit` 指令並終止子行程，確保攝影機指示燈立刻熄滅
+    """
+
+    def __init__(self, scene, external_udp_only=False):
+        self.scene = scene
+        self.proc = None
+        self.rx_sock = None
+        self.tx_sock = None
+        self.active = False
+        self.warming_up = False
+        self.degraded_reason = ""
+        self.eyes_open = True
+        self.face_detected = False
+        self.blink_l = 0.0
+        self.blink_r = 0.0
+        self.threshold = 0.45
+        self.start_time = time.monotonic()
+        self.poll_count = 0
+        self.last_packet_time = 0.0
+        self.last_ping_time = 0.0
+        self._closed = False
+
+        try:
+            self.tx_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.rx_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.rx_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            self.rx_sock.bind(("127.0.0.1", EYE_TRACKER_STATUS_PORT))
+            self.rx_sock.setblocking(False)
+        except OSError as e:
+            self.degraded_reason = f"udp_bind_failed:{e}"
+            print(f"[EyeTracker] UDP 綁定失敗，降級回純準心模式 ({e})", flush=True)
+            self.shutdown()
+            return
+
+        if external_udp_only:
+            # --eyetest 整合測試模式：等待外部模擬器透過真實 UDP 連線
+            self.warming_up = True
+            return
+
+        py_exe, daemon_path, model_path = self._discover_sidecar_paths()
+        if not py_exe or not daemon_path or not os.path.exists(model_path):
+            self.degraded_reason = "sidecar_not_installed"
+            print(
+                "[EyeTracker] 未偵測到 .eye_venv 或 eye_tracker_daemon.py，"
+                "自動降級回純準心結凍模式（可按住 B 鍵模擬閉眼測試）。",
+                flush=True,
+            )
+            return
+
+        # 啟動前先清一次可能殘留的舊 daemon
+        self._send_cmd({"cmd": "quit"})
+        cmd = [
+            py_exe,
+            daemon_path,
+            "--status-port", str(EYE_TRACKER_STATUS_PORT),
+            "--cmd-port", str(EYE_TRACKER_CMD_PORT),
+            "--parent-pid", str(os.getpid()),
+            "--model", model_path,
+        ]
+        popen_kwargs = {}
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW：不彈出黑窗搶遊戲焦點
+        try:
+            self.proc = subprocess.Popen(cmd, **popen_kwargs)
+            self.warming_up = True
+            self.start_time = time.monotonic()
+            print("[EyeTracker] 鏡頭閉眼追蹤啟動中，請稍候 2~4 秒暖機完成...", flush=True)
+        except Exception as e:
+            self.degraded_reason = f"spawn_failed:{e}"
+            print(f"[EyeTracker] 無法啟動背景鏡頭程式，降級回純準心模式 ({e})", flush=True)
+
+        # 註冊場景卸載與程序退出時的即時清理（按 Esc 立刻關閉鏡頭）
+        try:
+            scene.onRemove.append(self._on_scene_remove)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _discover_sidecar_paths():
+        base_dir = ""
+        try:
+            base_dir = os.path.normpath(bge.logic.expandPath("//"))
+        except Exception:
+            base_dir = os.getcwd()
+
+        candidate_roots = [
+            base_dir,
+            os.path.join(base_dir, "cs1-upbge-project"),
+            os.path.dirname(base_dir),
+            os.getcwd(),
+            os.path.join(os.getcwd(), "cs1-upbge-project"),
+        ]
+        seen = set()
+        for root in candidate_roots:
+            if not root or root in seen:
+                continue
+            seen.add(root)
+            daemon_p = os.path.join(root, "scripts", "eye_tracker_daemon.py")
+            model_p = os.path.join(root, "scripts", "models", "face_landmarker.task")
+            venv_py = os.path.join(root, ".eye_venv", "Scripts", "python.exe")
+            if os.path.exists(daemon_p):
+                if os.path.exists(venv_py):
+                    return venv_py, daemon_p, model_p
+        return None, None, ""
+
+    def _on_scene_remove(self, _scene=None):
+        self.shutdown()
+
+    def _send_cmd(self, payload):
+        if self.tx_sock is None:
+            return
+        try:
+            self.tx_sock.sendto(
+                json.dumps(payload).encode("utf-8"),
+                ("127.0.0.1", EYE_TRACKER_CMD_PORT),
+            )
+        except OSError:
+            pass
+
+    def pause_heartbeat(self):
+        if self.active or self.warming_up:
+            self._send_cmd({"cmd": "pause_heartbeat"})
+
+    def resume_heartbeat(self):
+        if self.active or self.warming_up:
+            self._send_cmd({"cmd": "resume_heartbeat"})
+            self.last_ping_time = time.monotonic()
+
+    def poll(self):
+        """每幀非阻塞讀取最新 UDP 眼部狀態、發送心跳與處理暖機逾時。"""
+        if self._closed:
+            return
+        now = time.monotonic()
+        self.poll_count += 1
+        # 第 2 幀（首幀 Shader 編譯完畢後）重置暖機起算點，避免著色器編譯吃掉暖機逾時配額
+        if self.poll_count == 2:
+            self.start_time = now
+
+        # 週期發送心跳給 Sidecar
+        if (self.active or self.warming_up) and (now - self.last_ping_time) >= EYE_TRACKER_PING_INTERVAL_SEC:
+            self._send_cmd({"cmd": "ping"})
+            self.last_ping_time = now
+
+        # 清空 UDP 緩衝區，只保留最新一筆封包確保最低延遲
+        latest = None
+        if self.rx_sock is not None:
+            while True:
+                try:
+                    raw, _ = self.rx_sock.recvfrom(2048)
+                except BlockingIOError:
+                    break
+                except OSError:
+                    break
+                try:
+                    latest = json.loads(raw.decode("utf-8"))
+                except Exception:
+                    continue
+
+        if latest is not None:
+            st = latest.get("status")
+            if st == "no_camera":
+                reason = latest.get("reason", "no_camera")
+                if self.warming_up or self.active:
+                    print(
+                        f"[EyeTracker] 未偵測到可用攝影機 ({reason})，自動降級回純準心結凍模式（可按住 B 鍵模擬閉眼）。",
+                        flush=True,
+                    )
+                self.warming_up = False
+                self.active = False
+                self.eyes_open = True
+                self.degraded_reason = reason
+            elif st == "ready":
+                if self.warming_up:
+                    print(
+                        "[EyeTracker] 攝影機就緒！遊戲正式開始（快捷鍵：F9 預覽視窗 / [ ] 調整靈敏度 / 按住 B 模擬閉眼）",
+                        flush=True,
+                    )
+                self.warming_up = False
+                self.active = True
+                self.last_packet_time = now
+                self.face_detected = bool(latest.get("face_detected", False))
+                self.eyes_open = bool(latest.get("eyes_open", True))
+                self.blink_l = float(latest.get("blink_l", 0.0))
+                self.blink_r = float(latest.get("blink_r", 0.0))
+                self.threshold = float(latest.get("threshold", self.threshold))
+
+        # 暖機逾時檢查（超過 EYE_TRACKER_WARMUP_TIMEOUT_SEC 或子行程已提前退出 -> 立刻放行開局並優雅降級）
+        if self.warming_up:
+            proc_exited = (self.proc is not None and self.proc.poll() is not None)
+            if proc_exited or (now - self.start_time) >= EYE_TRACKER_WARMUP_TIMEOUT_SEC:
+                self.warming_up = False
+                self.active = False
+                self.eyes_open = True
+                self.degraded_reason = "warmup_timeout"
+                print(
+                    "[EyeTracker] 鏡頭暖機逾時或未連接攝影機，自動降級回純準心結凍模式並開始遊戲。",
+                    flush=True,
+                )
+
+        # 執行期斷線保護
+        if self.active and self.last_packet_time > 0.0 and (now - self.last_packet_time) > EYE_TRACKER_LINK_LOST_SEC:
+            self.active = False
+            self.eyes_open = True
+            self.degraded_reason = "link_lost"
+            print("[EyeTracker] 與鏡頭行程失聯，自動降級回純準心結凍模式。", flush=True)
+
+    def handle_hotkeys(self):
+        """
+        處理遊戲內快捷鍵：
+        - Esc: 立刻送出 quit 指令關閉攝影機
+        - F9: 開關鏡頭預覽小視窗
+        - [ / ]: 降低／提高閉眼門檻 (±0.05)
+        - B (按住): 模擬閉眼測試鍵（有或無鏡頭皆可用）
+        回傳 sim_closed (bool)。
+        """
+        sim_closed = False
+        try:
+            inputs = bge.logic.keyboard.inputs
+            if inputs[bge.events.ESCKEY].activated:
+                self.shutdown()
+                return False
+            if inputs[bge.events.F9KEY].activated and (self.active or self.warming_up):
+                self._send_cmd({"cmd": "toggle_preview"})
+            if inputs[bge.events.LEFTBRACKETKEY].activated and self.active:
+                self._send_cmd({"cmd": "set_threshold", "delta": -0.05})
+                print(f"[EyeTracker] 調高靈敏度 (門檻 -> {max(0.15, round(self.threshold - 0.05, 2)):.2f})", flush=True)
+            if inputs[bge.events.RIGHTBRACKETKEY].activated and self.active:
+                self._send_cmd({"cmd": "set_threshold", "delta": 0.05})
+                print(f"[EyeTracker] 調寬容度 (門檻 -> {min(0.85, round(self.threshold + 0.05, 2)):.2f})", flush=True)
+            if inputs[bge.events.BKEY].values[-1]:
+                sim_closed = True
+        except Exception:
+            pass
+        return sim_closed
+
+    def shutdown(self):
+        if self._closed:
+            return
+        self._closed = True
+        for _ in range(2):
+            self._send_cmd({"cmd": "quit"})
+        if self.proc is not None:
+            try:
+                if self.proc.poll() is None:
+                    self.proc.wait(timeout=0.35)
+            except Exception:
+                try:
+                    self.proc.terminate()
+                except Exception:
+                    pass
+            self.proc = None
+        for s in (self.rx_sock, self.tx_sock):
+            if s is not None:
+                try:
+                    s.close()
+                except Exception:
+                    pass
+        self.rx_sock = None
+        self.tx_sock = None
+        self.active = False
+        self.warming_up = False
+
+
+def _shutdown_global_eye_bridge():
+    global _EYE_BRIDGE, _EYE_BRIDGE_SCENE_ID
+    if _EYE_BRIDGE is not None:
+        _EYE_BRIDGE.shutdown()
+        _EYE_BRIDGE = None
+        _EYE_BRIDGE_SCENE_ID = None
+
+
+atexit.register(_shutdown_global_eye_bridge)
+
+
+def _get_or_init_eye_bridge(scene):
+    """為每一次按 P 啟動的新 Scene 建立乾淨的 EyeTrackerBridge（支援編輯器反覆 P -> Esc -> P）。"""
+    global _EYE_BRIDGE, _EYE_BRIDGE_SCENE_ID
+    if not ENABLE_WEBCAM_EYE_TRACKER:
+        return None
+    if "--autotest" in sys.argv or "--walltest" in sys.argv:
+        return None
+    sid = id(scene)
+    if _EYE_BRIDGE is None or _EYE_BRIDGE_SCENE_ID != sid:
+        if _EYE_BRIDGE is not None:
+            _EYE_BRIDGE.shutdown()
+        _EYE_BRIDGE = _EyeTrackerBridge(scene, external_udp_only=("--eyetest" in sys.argv))
+        _EYE_BRIDGE_SCENE_ID = sid
+    return _EYE_BRIDGE
+
+
+def set_reticle_color(scene, rgba):
+    """即時更新畫面中央空心圓準心顏色（淡灰＝睜眼正常、淡黃＝鏡頭暖機中、暗紅＝閉眼／失焦警告）。"""
+    reticle = scene.objects.get("Reticle_UI")
+    if reticle is None:
+        return
+    try:
+        reticle.color = rgba
+        if hasattr(reticle, "blenderObject") and reticle.blenderObject is not None:
+            reticle.blenderObject.color = rgba
+    except Exception:
+        pass
+
+
 def enter_subspace(subspace_scene_name=None):
     """
     [供組員 AI Agent 對接] 當玩家進入副空間（系辦、配電室等）時呼叫：
-    暫停主空間 Scene 以釋放運算與記憶體，並使鬼停止一切活動。
+    暫停主空間 Scene 以釋放運算與記憶體，並使鬼停止一切活動；同時讓背景鏡頭保持待命不關閉。
     """
+    if _EYE_BRIDGE is not None:
+        _EYE_BRIDGE.pause_heartbeat()
     main_scene = bge.logic.getCurrentScene()
     bge.logic.globalDict["in_subspace"] = True
     player = main_scene.objects.get("player")
@@ -104,7 +437,7 @@ def enter_subspace(subspace_scene_name=None):
 def exit_subspace(main_scene_name="Scene", subspace_scene=None):
     """
     [供組員 AI Agent 對接] 當玩家離開副空間回到主空間時呼叫：
-    恢復主空間 Scene 運作。
+    恢復主空間 Scene 運作並立即恢復背景鏡頭心跳。
     """
     bge.logic.globalDict["in_subspace"] = False
     for scn in bge.logic.getSceneList():
@@ -114,6 +447,8 @@ def exit_subspace(main_scene_name="Scene", subspace_scene=None):
             if player is not None:
                 player["in_subspace"] = False
             break
+    if _EYE_BRIDGE is not None:
+        _EYE_BRIDGE.resume_heartbeat()
     if subspace_scene is not None:
         subspace_scene.end()
 
@@ -906,17 +1241,66 @@ def update(cont):
     dt = (1.0 / fps) if fps > 1.0 else (1.0 / 60.0)
     dt = max(1.0 / 240.0, min(0.05, dt))
 
-    # 1. 若處於副空間狀態，主空間與鬼完全暫停
+    # 0. 背景鏡頭閉眼追蹤 Sidecar 狀態輪詢、心跳與快捷鍵處理 (F9 / [ / ] / B / Esc)
+    bridge = _get_or_init_eye_bridge(scene)
+    sim_closed = False
+    if bridge is not None:
+        bridge.poll()
+        sim_closed = bridge.handle_hotkeys()
+    else:
+        try:
+            if bge.logic.keyboard.inputs[bge.events.BKEY].values[-1]:
+                sim_closed = True
+        except Exception:
+            pass
+
+    # 0B. 攝影機暖機期間 (約 2~4 秒)：玩家與鬼雙雙暫停等待鏡頭就緒，準心呈現柔和淡黃色
+    if bridge is not None and bridge.warming_up:
+        ghost["state"] = "WARMING_UP"
+        player["warmup_hold"] = True
+        player["eyes_open"] = True
+        bge.logic.globalDict["eyes_open"] = True
+        bge.logic.globalDict["eye_tracker_active"] = False
+        try:
+            ch = bge.constraints.getCharacter(player)
+            if ch is not None:
+                ch.walkDirection = Vector((0.0, 0.0, 0.0))
+        except Exception:
+            pass
+        stop_ghost_horizontal_motion(ghost, cont, steering)
+        update_ghost_walk_animation(ghost, scene, False, dt)
+        set_reticle_color(scene, RETICLE_COLOR_WARMUP)
+        if "--eyetest" in sys.argv:
+            _run_eye_integration_test_tick(ghost, player, camera, scene, bridge)
+        return
+
+    player["warmup_hold"] = False
+
+    # 1. 若處於副空間狀態，主空間與鬼完全暫停（鏡頭維持待命不重啟）
     if player.get("in_subspace", False) or bge.logic.globalDict.get("in_subspace", False):
         ghost["state"] = "PAUSED_IN_SUBSPACE"
         stop_ghost_horizontal_motion(ghost, cont, steering)
         update_ghost_walk_animation(ghost, scene, False, dt)
         return
 
+    # 1B. 計算當前有效「睜眼 / 閉眼」狀態並同步寫入組員可讀接口與準心顏色回饋
+    tracker_active = bool(bridge is not None and bridge.active)
+    effective_eyes_open = (not sim_closed) and (bridge.eyes_open if tracker_active else True)
+    player["eyes_open"] = effective_eyes_open
+    bge.logic.globalDict["eyes_open"] = effective_eyes_open
+    bge.logic.globalDict["eye_tracker_active"] = tracker_active
+    bge.logic.globalDict["eye_blink_scores"] = (
+        (bridge.blink_l, bridge.blink_r) if tracker_active else (0.0, 0.0)
+    )
+    set_reticle_color(scene, RETICLE_COLOR_OPEN if effective_eyes_open else RETICLE_COLOR_CLOSED)
+
     # 2. 若已觸發捕獲，執行死亡鏡頭轉向與重開倒數
     if ghost.get("state") == "CAPTURED":
         stop_ghost_horizontal_motion(ghost, cont, steering)
         update_ghost_walk_animation(ghost, scene, False, dt)
+        if "--eyetest" in sys.argv:
+            _run_eye_integration_test_tick(ghost, player, camera, scene, bridge)
+            return
         if "--walltest" in sys.argv:
             _run_wall_stress_test_tick(ghost, player, camera)
             return
@@ -946,6 +1330,9 @@ def update(cont):
         bge.logic.globalDict["player_captured"] = True
         stop_ghost_horizontal_motion(ghost, cont, steering)
         update_ghost_walk_animation(ghost, scene, False, dt)
+        if "--eyetest" in sys.argv:
+            _run_eye_integration_test_tick(ghost, player, camera, scene, bridge)
+            return
         if "--walltest" in sys.argv:
             _run_wall_stress_test_tick(ghost, player, camera)
             return
@@ -955,8 +1342,8 @@ def update(cont):
         update_capture_sequence(ghost, player, camera, dt)
         return
 
-    # 5. 結凍 (Frozen) vs. 追擊 (Pursuit) 狀態切換與走路動畫同步
-    if is_direct_gaze:
+    # 5. 結凍 (Frozen) vs. 追擊 (Pursuit)：需同時滿足「直視」且「睜眼」才結凍鬼！
+    if is_direct_gaze and effective_eyes_open:
         ghost["state"] = "FROZEN"
         stop_ghost_horizontal_motion(ghost, cont, steering)
         update_ghost_walk_animation(ghost, scene, False, dt)
@@ -966,7 +1353,9 @@ def update(cont):
         move_ghost_along_navmesh(ghost, player, navmesh, cont, steering, sim_dt)
         update_ghost_walk_animation(ghost, scene, True, dt)
 
-    if "--walltest" in sys.argv:
+    if "--eyetest" in sys.argv:
+        _run_eye_integration_test_tick(ghost, player, camera, scene, bridge)
+    elif "--walltest" in sys.argv:
         _run_wall_stress_test_tick(ghost, player, camera)
     elif "--autotest" in sys.argv:
         _run_autotest_tick(ghost, player, camera, navmesh)
@@ -1190,3 +1579,147 @@ def _run_wall_stress_test_tick(ghost, player, camera):
         print(f"[WALLTEST {idx+1} FAIL] TIMEOUT in '{name}'! ghost={tuple(round(v,2) for v in g_pos)} player={tuple(round(v,2) for v in player.worldPosition)}", flush=True)
         ghost["_wt_done"] = True
         bge.logic.endGame()
+
+
+def _run_eye_integration_test_tick(ghost, player, camera, scene, bridge):
+    """
+    僅在命令列傳入 `--eyetest` 時執行的實機 UDP 眼部追蹤整合測試：
+    完整驗證 暖機暫停(淡黃準心) -> 就緒直視睜眼結凍(淡灰準心) -> 直視但閉眼解凍追擊(暗紅準心)
+    -> 重新睜眼瞬間定格 -> Esc/結束送出 quit 指令關閉鏡頭。
+    """
+    if ghost.get("_et_done"):
+        return
+    # 每幀停用玩家與攝影機 MouseLook（避免首幀 component.start() 重設 active=True 導致滑鼠蓋掉測試瞄準方向）
+    disable_player_controls(player, camera)
+    t = ghost.get("_et_tick", 0) + 1
+    ghost["_et_tick"] = t
+    ret = scene.objects.get("Reticle_UI")
+
+    def _send_mock_udp(eyes_open, face_detected=True, status="ready"):
+        sock = ghost.get("_et_tx")
+        if sock is None:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            ghost["_et_tx"] = sock
+        pkt = json.dumps({
+            "status": status,
+            "face_detected": face_detected,
+            "eyes_open": eyes_open,
+            "blink_l": 0.08 if eyes_open else 0.78,
+            "blink_r": 0.09 if eyes_open else 0.81,
+            "threshold": 0.45,
+            "ts": time.time(),
+        }).encode("utf-8")
+        sock.sendto(pkt, ("127.0.0.1", EYE_TRACKER_STATUS_PORT))
+
+    if t == 1:
+        # 建立監聽 39512 的模擬 Sidecar 指令接收端，驗證 quit 指令確實送出
+        rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        rx.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        rx.bind(("127.0.0.1", EYE_TRACKER_CMD_PORT))
+        rx.setblocking(False)
+        ghost["_et_cmd_rx"] = rx
+        player.worldPosition = Vector((37.966, -15.955, 3.98))
+        ghost.worldPosition = Vector((37.966, -20.500, 3.92))
+        ghost["_et_warm_pos"] = tuple(ghost.worldPosition)
+        look_vec = (ghost.worldPosition + Vector((0.20, 0.0, 1.25))) - camera.worldPosition
+        camera.worldOrientation = look_vec.to_track_quat('-Z', 'Y').to_matrix()
+        print("[EYETEST] Stage 1: Checking WARMING_UP hold...", flush=True)
+
+    elif t == 15:
+        moved = math.hypot(ghost.worldPosition.x - ghost["_et_warm_pos"][0],
+                           ghost.worldPosition.y - ghost["_et_warm_pos"][1])
+        c = tuple(round(v, 2) for v in ret.color) if ret else None
+        if not (ghost.get("state") == "WARMING_UP" and player.get("warmup_hold") is True and moved < 0.01 and c and c[0] > 0.7 and c[1] > 0.6 and c[2] < 0.4):
+            print(f"[EYETEST Stage 1 FAIL] state={ghost.get('state')} hold={player.get('warmup_hold')} moved={moved:.4f} ret={c}", flush=True)
+            ghost["_et_done"] = True
+            bge.logic.endGame()
+            return
+        print(f"[EYETEST Stage 1 PASS] Warmup hold active: state=WARMING_UP, player_hold=True, moved={moved:.4f}m, reticle={c}", flush=True)
+        look_vec = (ghost.worldPosition + Vector((0.20, 0.0, 1.25))) - camera.worldPosition
+        camera.worldOrientation = look_vec.to_track_quat('-Z', 'Y').to_matrix()
+        _send_mock_udp(eyes_open=True)
+
+    elif 16 <= t <= 35:
+        look_vec = (ghost.worldPosition + Vector((0.20, 0.0, 1.25))) - camera.worldPosition
+        camera.worldOrientation = look_vec.to_track_quat('-Z', 'Y').to_matrix()
+        _send_mock_udp(eyes_open=True)
+        if t == 19:
+            ghost["_et_open_pos"] = tuple(ghost.worldPosition)
+        elif t == 35:
+            moved = math.hypot(ghost.worldPosition.x - ghost["_et_open_pos"][0],
+                               ghost.worldPosition.y - ghost["_et_open_pos"][1])
+            c = tuple(round(v, 2) for v in ret.color) if ret else None
+            if not (player.get("warmup_hold") is False and ghost.get("is_direct_gaze") is True and player.get("eyes_open") is True and ghost.get("state") == "FROZEN" and moved < 0.01 and c and abs(c[0] - 0.38) < 0.05):
+                print(f"[EYETEST Stage 2 FAIL] hold={player.get('warmup_hold')} gaze={ghost.get('is_direct_gaze')} target={player.get('reticle_target')!r} open={player.get('eyes_open')} state={ghost.get('state')} moved={moved:.4f} ret={c}", flush=True)
+                ghost["_et_done"] = True
+                bge.logic.endGame()
+                return
+            print(f"[EYETEST Stage 2 PASS] Direct Gaze + Eyes Open -> FROZEN (moved={moved:.4f}m, reticle={c})", flush=True)
+            ghost["_et_close_pos"] = tuple(ghost.worldPosition)
+
+    elif 36 <= t <= 62:
+        # 準心依然死死盯著鬼，但透過 UDP 送出「雙眼閉合 (eyes_open=False)」！
+        look_vec = (ghost.worldPosition + Vector((0.20, 0.0, 1.25))) - camera.worldPosition
+        camera.worldOrientation = look_vec.to_track_quat('-Z', 'Y').to_matrix()
+        _send_mock_udp(eyes_open=False)
+        if t == 62:
+            moved = math.hypot(ghost.worldPosition.x - ghost["_et_close_pos"][0],
+                               ghost.worldPosition.y - ghost["_et_close_pos"][1])
+            c = tuple(round(v, 2) for v in ret.color) if ret else None
+            if not (ghost.get("is_direct_gaze") is True and player.get("eyes_open") is False and ghost.get("state") == "PURSUIT" and moved > 0.35 and c and c[0] > 0.7 and c[1] < 0.25):
+                print(f"[EYETEST Stage 3 FAIL] gaze={ghost.get('is_direct_gaze')} target={player.get('reticle_target')!r} open={player.get('eyes_open')} state={ghost.get('state')} moved={moved:.4f} ret={c}", flush=True)
+                ghost["_et_done"] = True
+                bge.logic.endGame()
+                return
+            print(f"[EYETEST Stage 3 PASS] Direct Gaze + Eyes Closed -> PURSUIT! Ghost advanced {moved:.2f}m, reticle={c}", flush=True)
+
+    elif 63 <= t <= 82:
+        # 玩家重新睜開雙眼 -> 鬼必須瞬間再度結凍！
+        look_vec = (ghost.worldPosition + Vector((0.20, 0.0, 1.25))) - camera.worldPosition
+        camera.worldOrientation = look_vec.to_track_quat('-Z', 'Y').to_matrix()
+        _send_mock_udp(eyes_open=True)
+        if t == 66:
+            ghost["_et_reopen_pos"] = tuple(ghost.worldPosition)
+        elif t == 82:
+            moved = math.hypot(ghost.worldPosition.x - ghost["_et_reopen_pos"][0],
+                               ghost.worldPosition.y - ghost["_et_reopen_pos"][1])
+            c = tuple(round(v, 2) for v in ret.color) if ret else None
+            if not (ghost.get("state") == "FROZEN" and moved < 0.01):
+                print(f"[EYETEST Stage 4 FAIL] state={ghost.get('state')} moved={moved:.4f} ret={c}", flush=True)
+                ghost["_et_done"] = True
+                bge.logic.endGame()
+                return
+            print(f"[EYETEST Stage 4 PASS] Eyes Reopened -> Instantly Re-FROZEN (moved={moved:.4f}m, reticle={c})", flush=True)
+
+            # 驗證 shutdown() 確實即時發送 quit 指令給背景鏡頭程式
+            rx = ghost.get("_et_cmd_rx")
+            if rx is not None:
+                # 先清掉先前累積的心跳 ping 封包
+                while True:
+                    try:
+                        rx.recvfrom(1024)
+                    except BlockingIOError:
+                        break
+            bridge.shutdown()
+            got_quit = False
+            if rx is not None:
+                for _ in range(32):
+                    try:
+                        raw, _ = rx.recvfrom(1024)
+                        if json.loads(raw.decode("utf-8")).get("cmd") == "quit":
+                            got_quit = True
+                    except BlockingIOError:
+                        break
+                rx.close()
+            tx = ghost.get("_et_tx")
+            if tx is not None:
+                tx.close()
+            if not got_quit:
+                print("[EYETEST Stage 5 FAIL] Did not receive instant UDP quit command!", flush=True)
+                ghost["_et_done"] = True
+                bge.logic.endGame()
+                return
+            print("[EYETEST Stage 5 PASS] Instant UDP 'quit' command verified for Esc/exit camera release!", flush=True)
+            print("=== ALL 5 EYE TRACKING INTEGRATION TESTS PASSED ===", flush=True)
+            ghost["_et_done"] = True
+            bge.logic.endGame()
