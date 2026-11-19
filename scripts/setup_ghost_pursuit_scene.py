@@ -34,6 +34,7 @@ from mathutils import Vector
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
 NAVMESH_JSON_PATH = os.path.join(SCRIPT_DIR, "navmesh_1f_stairs_b1.json")
 CONTROLLER_SCRIPT_PATH = os.path.join(SCRIPT_DIR, "ghost_pursuit_controller.py")
+GHOST_MODEL_BLEND_PATH = os.path.normpath(os.path.join(SCRIPT_DIR, "..", "3d建模", "鬼.blend"))
 
 
 def count_connected_components(mesh):
@@ -427,6 +428,121 @@ def optimize_scene_and_fix_collisions(scene):
     print(f"已修正 {fixed_bounds_count} 個偏移碰撞盒物件；合併 {merged_i} 張重複貼圖與 {merged_m} 個重複材質。")
 
 
+def replace_ghost_mesh_from_team_model(ghost_obj, scene):
+    """
+    從小組 GitHub 的 `3d建模/鬼.blend` 載入鬼的 3D 模型 (Shadow_Body、黑曜石爪、紅眼、背刺等)，
+    合併為單一高效率 Mesh (保留全部 3 種材質)，將正面朝向 +X 軸 (對齊尋路轉向軸)，
+    並縮放為適合通過 1.66m 樓梯斜坡淨空與走廊門框的尺寸 (高約 1.46m、寬約 1.12m)。
+    """
+    if not os.path.exists(GHOST_MODEL_BLEND_PATH):
+        print("找不到鬼模型檔案，略過模型替換:", GHOST_MODEL_BLEND_PATH)
+        return
+
+    with bpy.data.libraries.load(GHOST_MODEL_BLEND_PATH, link=False) as (data_from, data_to):
+        part_names = [n for n in data_from.objects if n != "Preview floor"]
+        data_to.objects = part_names
+
+    imported_meshes = []
+    imported_others = []
+    for ob in data_to.objects:
+        if ob is None:
+            continue
+        scene.collection.objects.link(ob)
+        if ob.type == 'MESH' and ob.data is not None and ob.name != "Preview floor":
+            imported_meshes.append(ob)
+        else:
+            imported_others.append(ob)
+
+    bpy.context.view_layer.update()
+
+    # 對高達 5 萬面的 Shadow_Body 適度減面至 22% (~1.1 萬面)，維持細節同時確保遊戲流暢
+    for ob in imported_meshes:
+        if "shadow_body" in ob.name.lower() and len(ob.data.polygons) > 15000:
+            decimate_object_mesh(ob, ratio=0.22, min_faces_to_decimate=10000)
+
+    # 收集所有材質並合併所有部位頂點/面到單一 bmesh
+    combined_mats = []
+    mat_to_idx = {}
+    bm = bmesh.new()
+
+    for ob in imported_meshes:
+        mesh = ob.data
+        mw = ob.matrix_world.copy()
+        local_mat_map = {}
+        for slot_i, mat in enumerate(mesh.materials):
+            if mat is None:
+                continue
+            if mat.name not in mat_to_idx:
+                mat_to_idx[mat.name] = len(combined_mats)
+                combined_mats.append(mat)
+            local_mat_map[slot_i] = mat_to_idx[mat.name]
+
+        vert_offset = len(bm.verts)
+        for v in mesh.vertices:
+            w_co = mw @ v.co
+            # 原始模型正面(紅眼)朝向 -Y，繞 Z 軸逆時針旋轉 +90 度: (x, y, z) -> (-y, x, z) 使其正面朝向 +X
+            bm.verts.new((-w_co.y, w_co.x, w_co.z))
+        bm.verts.ensure_lookup_table()
+
+        for p in mesh.polygons:
+            try:
+                f = bm.faces.new([bm.verts[vert_offset + vi] for vi in p.vertices])
+                f.material_index = local_mat_map.get(p.material_index, 0)
+                f.smooth = p.use_smooth
+            except ValueError:
+                pass
+
+    # 清理匯入的暫存物件
+    for ob in imported_meshes:
+        m = ob.data
+        bpy.data.objects.remove(ob, do_unlink=True)
+        if m and m.users == 0:
+            bpy.data.meshes.remove(m)
+    for ob in imported_others:
+        d = ob.data
+        bpy.data.objects.remove(ob, do_unlink=True)
+        if d and d.users == 0 and isinstance(d, bpy.types.Mesh):
+            bpy.data.meshes.remove(d)
+
+    if not bm.verts:
+        bm.free()
+        return
+
+    # 計算包圍盒並等比例縮放至高度 1.46m (確保小於樓梯斜坡樓板 1.66m 垂直淨空，且雙臂寬約 1.12m)
+    xs = [v.co.x for v in bm.verts]
+    ys = [v.co.y for v in bm.verts]
+    zs = [v.co.z for v in bm.verts]
+    cx = 0.5 * (min(xs) + max(xs))
+    cy = 0.5 * (min(ys) + max(ys))
+    cz = 0.5 * (min(zs) + max(zs))
+    raw_height = max(1e-4, max(zs) - min(zs))
+    target_height = 1.46
+    scale_factor = target_height / raw_height
+
+    for v in bm.verts:
+        v.co.x = (v.co.x - cx) * scale_factor
+        v.co.y = (v.co.y - cy) * scale_factor
+        v.co.z = (v.co.z - cz) * scale_factor
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+
+    new_ghost_mesh = bpy.data.meshes.new("Ghost_Shadow_Model_Mesh")
+    for mat in combined_mats:
+        new_ghost_mesh.materials.append(mat)
+    bm.to_mesh(new_ghost_mesh)
+    bm.free()
+    new_ghost_mesh.update(calc_edges=True)
+
+    old_mesh = ghost_obj.data
+    ghost_obj.data = new_ghost_mesh
+    if old_mesh and old_mesh.users == 0:
+        bpy.data.meshes.remove(old_mesh)
+
+    ghost_obj.scale = (1.0, 1.0, 1.0)
+    ghost_obj.location.z = 4.02  # 腳底貼齊一樓地板 (3.262 + 0.73 = 3.992)
+    print(f"已替換 Ghost 為小組鬼模型: {len(new_ghost_mesh.polygons):,} 面, {len(combined_mats)} 種材質")
+
+
 def main():
     scene = bpy.context.scene
 
@@ -473,8 +589,7 @@ def main():
     ghost.game.use_actor = True
     ghost.game.use_collision_bounds = True
     ghost.game.collision_bounds_type = 'CYLINDER'
-    ghost.scale = (0.55, 0.55, 0.55)
-    ghost.location.z = 3.95
+    replace_ghost_mesh_from_team_model(ghost, scene)
 
     # 5. 正規化攝影機座標空間並建立「柔和淡灰正圓準心」Reticle_UI
     normalize_camera_transform(camera)
