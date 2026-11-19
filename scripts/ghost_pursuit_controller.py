@@ -136,30 +136,37 @@ def cast_reticle_ray(camera, player, max_dist=RETICLE_RAY_DISTANCE):
 
 def check_hollow_circle_direct_gaze(camera, player, ghost, center_hit_obj, max_dist=RETICLE_RAY_DISTANCE):
     """
-    空心圓準心擴大直視判定：
-    1. 若中心射線已命中鬼，直接回傳 True。
-    2. 否則先以視角夾角快速篩選：若鬼離準心中心視角過遠 (超過 25 度)，無需發射額外射線以節省效能。
-    3. 當鬼進入準心附近時，沿空心圓內圈與外圈發射 16 條圓錐射線束；只要任一條射線無遮擋命中鬼即判定為直視。
+    空心圓準心擴大直視判定（兼具寬鬆瞄準與嚴格障礙物遮擋檢查）：
+    1. 核心遮擋檢查 (Core Line-of-Sight)：從攝影機直接向鬼的軀幹中心發射射線，
+       若中間被地下室廢車、牆壁或柱子擋住 (los_hit != ghost)，則絕對不可結凍鬼。
+    2. 空心圓範圍檢查：只要鬼未被障礙物擋住，且中心射線或空心圓環 16 條圓錐射線束中有任一條命中鬼，
+       即判定為直視 (Direct Gaze) -> 結凍。
     """
-    if center_hit_obj == ghost:
-        return True
-
     cam_pos = camera.worldPosition
+    to_ghost = ghost.worldPosition - cam_pos
+    dist_to_ghost = to_ghost.length
+    if dist_to_ghost > max_dist or dist_to_ghost < 1e-4:
+        return False
+
     forward = -camera.getAxisVect((0.0, 0.0, 1.0))
     if forward.length < 1e-6:
         return False
     forward.normalize()
 
-    # 快速視角預篩：鬼不在鏡頭前方圓錐附近時直接跳過多射線檢測，零額外物理開銷
-    to_ghost = ghost.worldPosition - cam_pos
-    dist_to_ghost = to_ghost.length
-    if dist_to_ghost > max_dist or dist_to_ghost < 1e-4:
-        return False
+    # 快速視角預篩：鬼不在鏡頭前方圓錐附近時直接跳過
     cos_angle = to_ghost.dot(forward) / dist_to_ghost
-    # 考量近距離時鬼的半徑張角，給予寬裕預篩門檻
     angular_radius = RETICLE_CONE_TAN + (0.85 / max(1.0, dist_to_ghost))
     if cos_angle < math.cos(min(1.2, angular_radius + 0.15)):
         return False
+
+    # 嚴格核心遮擋檢查：確保鬼的軀幹中心沒有躲在廢車、矮牆或柱子後面
+    los_dir = to_ghost / dist_to_ghost
+    los_hit, _, _ = _cast_single_ray_skip_self(camera, player, cam_pos, los_dir, dist_to_ghost + 1.0)
+    if los_hit != ghost:
+        return False
+
+    if center_hit_obj == ghost:
+        return True
 
     right = camera.getAxisVect((1.0, 0.0, 0.0))
     up = camera.getAxisVect((0.0, 1.0, 0.0))
