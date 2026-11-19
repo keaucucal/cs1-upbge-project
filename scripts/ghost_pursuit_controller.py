@@ -25,7 +25,8 @@ CAPTURE_XY_DISTANCE = 1.18       # 鬼與玩家水平中心距離門檻 (雙方�
 CAPTURE_Z_DISTANCE = 1.65        # 垂直高度容許差 (避免一樓隔著樓板抓到地下一樓)
 RETICLE_RAY_DISTANCE = 120.0     # 準心直視與互動射線最大距離 (公尺)
 RETICLE_CONE_TAN = 0.072         # 空心圓準心判定半徑正切值 (對應鏡頭前 0.25m 處半徑 0.018m 的空心圓環)
-CAPTURE_DURATION_SEC = 1.6       # 捕獲後面向鬼停頓秒數，之後自動重新開始
+CAPTURE_DURATION_SEC = 1.6       # 捕獲後面向鬼停頓秒數
+ENABLE_RESTART_ON_CAPTURE = False  # 先關閉被鬼抓到後自動重新開始遊戲 (由玩家按 Esc 或後續 UI 接手)
 CAPTURE_TURN_LERP = 0.22         # 捕獲時鏡頭轉向鬼的速度插值係數
 CAPTURE_ZOOM_LENS = 23.5         # 捕獲時鏡頭微幅拉近焦距 (原為 16.5)，營造壓迫感但不放強烈 Jump Scare
 WAYPOINT_REACH_XY = 0.40         # 一般平面尋路路徑點到達半徑 (公尺)
@@ -356,7 +357,7 @@ def update_capture_sequence(ghost, player, camera, dt):
             pass
 
     ghost["capture_timer"] = ghost.get("capture_timer", 0.0) + dt
-    if ghost["capture_timer"] >= CAPTURE_DURATION_SEC:
+    if ENABLE_RESTART_ON_CAPTURE and ghost["capture_timer"] >= CAPTURE_DURATION_SEC:
         bge.logic.restartGame()
 
 
