@@ -11,7 +11,9 @@ git clone https://github.com/keaucucal/cs1-upbge-project.git
 cd cs1-upbge-project
 ```
 
-從 [2026 年 11 月 16 日專案資產 Release](https://github.com/keaucucal/cs1-upbge-project/releases/tag/assets-2026-11-16) 下載五個 ZIP：`upbge-main-scenes` 包含主場景、模型與開場影片，其餘四個 ZIP 對應各版本素材包。將需要的 ZIP 解壓縮到 repo 根目錄，把 ZIP 裡的 `3D場景/` 合併到同名資料夾。
+從 [2026 年 11 月 9 日專案資產 Release](https://github.com/keaucucal/cs1-upbge-project/releases/tag/assets-2026-11-09) 下載 [upbge-project-assets.zip](https://github.com/keaucucal/cs1-upbge-project/releases/download/assets-2026-11-09/upbge-project-assets.zip)（383,596,616 bytes），其中包含三個 Blender／UPBGE 場景與測試錄影。解壓縮到 repo 根目錄並保留 ZIP 內的資料夾路徑；重建整合副本使用其中 `3D場景/upbge測試/1027/台達場景UPBGE測試.blend`，以保留既有角色控制元件。
+
+[2026 年 11 月 18 日 Release](https://github.com/keaucucal/cs1-upbge-project/releases/tag/project-folders-2026-11-18) 另提供一般台達主場景 `delta-scene.blend`（126,309,685 bytes），用途不同，不能取代上面的 UPBGE 建置來源。目前 Release 沒有先前文件所述的 11 月 16 日五個 ZIP 或四個材質素材包下載項目。
 
 先前 2026 年 11 月 18 日提供的更新版影片 Release 連結目前回傳 404，無法取得；不將它當作已驗證素材。本次整合使用 repo 中已核對可播放的既有開場影片，透過下方 `scripts/fetch_opening.py` 下載至 `assets/opening.mp4`，來源與雜湊見開場驗證紀錄。
 
@@ -21,8 +23,6 @@ cd cs1-upbge-project
 - `3D場景/場景素材包/` 收錄 Horror、Realistic v2、v3 和 v5 各版模型與附帶的匯入腳本。各包的使用說明與模型放在同一資料夾。
 - `scripts/` 收錄台達場景碰撞體和 v5 燈光調整腳本。
 - `docs/` 收錄期末專案提案。第 4 至第 8 週會議紀錄放在根目錄。
-
-2026 年 11 月 9 日的測試場景與錄影仍可從 [專案資產 Release](https://github.com/keaucucal/cs1-upbge-project/releases/tag/assets-2026-11-09) 取得。
 
 工作項目使用 GitHub Issues 追蹤。
 
