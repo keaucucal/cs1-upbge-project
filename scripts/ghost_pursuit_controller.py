@@ -21,7 +21,7 @@ from mathutils import Vector, Matrix
 
 # -------- 參數設定 --------
 GHOST_PURSUIT_SPEED = 2.42       # 鬼追擊速度 (m/s)，略快於調降後的玩家直走速度 (0.038*60 = 2.28 m/s)
-CAPTURE_XY_DISTANCE = 1.18       # 鬼與玩家水平中心距離門檻 (雙方碰撞圓柱外緣接觸即判定捕獲)
+CAPTURE_XY_DISTANCE = 0.92       # 鬼(半徑0.38m)與圓柱玩家(半徑0.30m)水平外緣接觸即判定捕獲
 CAPTURE_Z_DISTANCE = 1.65        # 垂直高度容許差 (避免一樓隔著樓板抓到地下一樓)
 RETICLE_RAY_DISTANCE = 120.0     # 準心直視與互動射線最大距離 (公尺)
 RETICLE_CONE_TAN = 0.072         # 空心圓準心判定半徑正切值 (對應鏡頭前 0.25m 處半徑 0.018m 的空心圓環)
@@ -285,8 +285,8 @@ def compute_pursuit_target(ghost, player, navmesh):
     """
     g_pos = ghost.worldPosition
     p_pos = player.worldPosition
-    g_foot_z = g_pos.z - 0.55
-    p_foot_z = p_pos.z - 0.50
+    g_foot_z = g_pos.z - 0.72
+    p_foot_z = p_pos.z - 0.82
 
     g_in_stair = _is_in_stairwell_volume(g_pos.x, g_pos.y, g_foot_z)
     p_in_stair = _is_in_stairwell_volume(p_pos.x, p_pos.y, p_foot_z)
@@ -529,8 +529,8 @@ def _run_autotest_tick(ghost, player, camera, navmesh):
             ghost["_stair_idx"] = None
             ghost["state"] = "PURSUIT"
             player["captured"] = False
-            player.worldPosition = Vector((37.966, -15.955, 3.948))
-            ghost.worldPosition = Vector((37.966, -20.500, 3.950))
+            player.worldPosition = Vector((37.966, -15.955, 4.10))
+            ghost.worldPosition = Vector((37.966, -20.500, 4.02))
             # 故意讓鏡頭偏離鬼的中心約 3.5 度 (測試空心圓邊緣也能成功結凍鬼！)
             look_vec = (ghost.worldPosition + Vector((0.28, 0.0, 0.0))) - camera.worldPosition
             camera.worldOrientation = look_vec.to_track_quat('-Z', 'Y').to_matrix()
@@ -548,21 +548,20 @@ def _run_autotest_tick(ghost, player, camera, navmesh):
                                ghost.worldPosition.y - ghost["_frozen_start_pos"][1])
             print(f"[AUTOTEST Stage 2A PASS] Hollow Circle Edge Gaze test: state={ghost.get('state')} "
                   f"center_target={player.get('reticle_target')!r} moved={moved:.4f}m", flush=True)
-            player.worldPosition = Vector((ghost.worldPosition.x, ghost.worldPosition.y + 0.85, player.worldPosition.z))
+            player.worldPosition = Vector((ghost.worldPosition.x, ghost.worldPosition.y + 0.72, player.worldPosition.z))
         elif tick >= 27:
             if ghost.get("state") == "CAPTURED":
                 print("[AUTOTEST Stage 2B PASS] Player touching FROZEN ghost triggered CAPTURE!", flush=True)
-                # Stage 2C: 測試地下室廢車 V3_Wreck_Car_02 阻擋玩家視線 (穿過廢車看鬼不能結凍鬼) 與實體碰撞
+                # Stage 2C: 測試地下室廢車 V3_Wreck_Car_02 車體實體擋住瞄準車身的射線
                 ghost["_test_stage"] = 25
                 ghost["_test_tick"] = 0
                 ghost["_stair_idx"] = None
                 ghost["state"] = "PURSUIT"
                 player["captured"] = False
-                # V3_Wreck_Car_02 位於 X=[34.85, 39.88], Y=[-20.98, -18.78], Z=[-2.62, -0.79]
-                # 玩家站在車南側 (37.36, -22.10, -2.08)，鬼站在車北側 (37.36, -17.50, -2.08)，中間隔著整台廢車
-                player.worldPosition = Vector((37.36, -22.10, -2.08))
-                ghost.worldPosition = Vector((37.36, -17.50, -2.08))
-                look_vec = ghost.worldPosition - camera.worldPosition
+                player.worldPosition = Vector((37.36, -22.10, -1.78))
+                ghost.worldPosition = Vector((37.36, -17.50, -1.88))
+                # 瞄準車身中下段，確認實體廢車會擋住穿車射線
+                look_vec = Vector((37.36, -19.88, -1.80)) - camera.worldPosition
                 camera.worldOrientation = look_vec.to_track_quat('-Z', 'Y').to_matrix()
             elif tick > 45:
                 print("[AUTOTEST Stage 2B FAIL] Frozen capture did not trigger.", flush=True)
@@ -570,7 +569,7 @@ def _run_autotest_tick(ghost, player, camera, navmesh):
 
     elif stage == 25:
         if tick == 1:
-            look_vec = ghost.worldPosition - camera.worldPosition
+            look_vec = Vector((37.36, -19.88, -1.80)) - camera.worldPosition
             camera.worldOrientation = look_vec.to_track_quat('-Z', 'Y').to_matrix()
         elif tick == 5:
             ret_obj = bge.logic.getCurrentScene().objects.get("Reticle_UI")
@@ -578,21 +577,19 @@ def _run_autotest_tick(ghost, player, camera, navmesh):
             print(f"[AUTOTEST Stage 2C] Car Occlusion Test: reticle_target={player.get('reticle_target')!r}, "
                   f"is_direct_gaze={ghost.get('is_direct_gaze')}, ghost_state={ghost.get('state')}, "
                   f"reticle_local_scale={tuple(round(c,3) for c in ret_obj.localScale) if ret_obj else None}, "
-                  f"reticle_world_scale={tuple(round(c,3) for c in ret_obj.worldScale) if ret_obj else None}, "
-                  f"P00={proj[0][0]:.3f}, P11={proj[1][1]:.3f}", flush=True)
+                  f"cam_world_z={camera.worldPosition.z:.3f}", flush=True)
             if player.get("reticle_target") == "V3_Wreck_Car_02" and not ghost.get("is_direct_gaze"):
-                print("[AUTOTEST Stage 2C PASS] V3_Wreck_Car_02 blocked reticle ray and prevented freezing ghost through car!", flush=True)
+                print("[AUTOTEST Stage 2C PASS] V3_Wreck_Car_02 blocked reticle ray!", flush=True)
             else:
                 print("[AUTOTEST Stage 2C FAIL] Car did not block gaze ray!", flush=True)
                 bge.logic.endGame()
-            # 進入 Stage 3: 跨樓層 1F -> 樓梯 -> B1 繞過廢車追擊
             ghost["_test_stage"] = 3
             ghost["_test_tick"] = 0
             ghost["_stair_idx"] = None
             ghost["state"] = "PURSUIT"
             player["captured"] = False
-            ghost.worldPosition = Vector((35.80, -19.50, 3.95))
-            player.worldPosition = Vector((31.00, -15.00, -1.95))
+            ghost.worldPosition = Vector((35.80, -19.50, 4.02))
+            player.worldPosition = Vector((31.00, -15.00, -1.78))
             camera.worldOrientation = Vector((0.0, 1.0, 0.0)).to_track_quat('-Z', 'Y').to_matrix()
 
     elif stage == 3:

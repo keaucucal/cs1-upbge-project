@@ -102,6 +102,65 @@ def build_navmesh_from_json(scene):
     return nav_obj, count_connected_components(mesh), len(mesh.polygons)
 
 
+def setup_human_cylinder_player_and_camera(player_obj, camera_obj):
+    """
+    將玩家 (`player`) 從球體改為符合人形比例的圓柱體 (直徑 0.60m / 半徑 0.30m、高 1.65m，scale=1:1:1)，
+    並將第一人稱攝影機 (`player_camera_firstperson`) 精準放置於頭部眼睛高度 (離地約 1.50m，頭頂下方 0.15m)。
+    """
+    mesh = bpy.data.meshes.new("Player_Human_Cylinder_Mesh")
+    bm = bmesh.new()
+    bmesh.ops.create_cone(
+        bm,
+        cap_ends=True,
+        cap_tris=False,
+        segments=32,
+        radius1=0.30,
+        radius2=0.30,
+        depth=1.65,
+    )
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.update(calc_edges=True)
+
+    # 使用開啟背面剔除 (use_backface_culling = True) 的材質：從外部看是實體人形圓柱，
+    # 從頭部內部第一人稱攝影機往外看或低頭看時完全不會被圓柱內壁擋住視線
+    mat = bpy.data.materials.get("Player_Cylinder_Mat")
+    if mat is None:
+        mat = bpy.data.materials.new("Player_Cylinder_Mat")
+    mat.use_backface_culling = True
+    if mat.node_tree:
+        bsdf = mat.node_tree.nodes.get("Principled BSDF")
+        if bsdf is not None:
+            bsdf.inputs["Base Color"].default_value = (0.25, 0.32, 0.42, 1.0)
+    mesh.materials.append(mat)
+
+    old_mesh = player_obj.data
+    player_obj.data = mesh
+    if old_mesh and old_mesh.users == 0:
+        bpy.data.meshes.remove(old_mesh)
+
+    player_obj.scale = (1.0, 1.0, 1.0)
+    player_obj.location.z = 4.10  # 腳底在 4.10 - 0.825 = 3.275m，貼齊一樓地板 Z=3.262m
+    player_obj.game.physics_type = 'CHARACTER'
+    player_obj.game.step_height = 0.30
+    player_obj.game.use_actor = True
+    player_obj.game.use_collision_bounds = True
+    player_obj.game.collision_bounds_type = 'CYLINDER'
+    if hasattr(player_obj, "visible_shadow"):
+        player_obj.visible_shadow = False
+
+    # 將第一人稱攝影機精準對齊玩家頭部眼睛位置 (local Z = +0.68m -> 離腳底 1.505m)
+    camera_obj.parent = player_obj
+    camera_obj.matrix_parent_inverse.identity()
+    camera_obj.scale = (1.0, 1.0, 1.0)
+    camera_obj.location = (0.0, 0.0, 0.68)
+    camera_obj.rotation_euler = (math.pi * 0.5, 0.0, 0.0)
+    if camera_obj.data is not None:
+        camera_obj.data.sensor_fit = 'AUTO'
+    print("已將玩家改為人形圓柱體 (半徑 0.30m, 高 1.65m)，並將攝影機對齊頭部眼睛高度 (local Z=+0.68m)")
+
+
 def normalize_camera_transform(camera_obj):
     """
     將 player_camera_firstperson 的父子逆矩陣 (matrix_parent_inverse) 與局部縮放正規化為 1:1:1，
@@ -570,10 +629,8 @@ def main():
     if not player or not ghost or not camera:
         raise RuntimeError("場景缺少 player、Ghost 或 player_camera_firstperson！")
 
-    player.game.physics_type = 'CHARACTER'
-    player.game.step_height = 0.30
-    player.game.use_collision_bounds = True
-    player.game.collision_bounds_type = 'CYLINDER'
+    # 4. 將玩家改為人形圓柱體並把攝影機對齊頭部位置、調降移動速度
+    setup_human_cylinder_player_and_camera(player, camera)
 
     # 調降玩家移動速度：由 0.05 (3.0 m/s) 降至 0.038 (約 2.28 m/s)
     for comp in player.game.components:
@@ -593,10 +650,9 @@ def main():
     ghost.game.collision_bounds_type = 'CYLINDER'
     replace_ghost_mesh_from_team_model(ghost, scene)
 
-    # 5. 正規化攝影機座標空間並建立「柔和淡灰正圓準心」Reticle_UI
-    normalize_camera_transform(camera)
+    # 5. 建立「柔和淡灰正圓準心」Reticle_UI
     create_or_update_hollow_circle_reticle(camera)
-    print("已正規化攝影機縮放並建立柔和淡灰正圓準心: Reticle_UI")
+    print("已建立柔和淡灰正圓準心: Reticle_UI")
 
     # 6. 載入/更新內嵌 Python 控制器腳本 ghost_pursuit_controller.py
     with open(CONTROLLER_SCRIPT_PATH, "r", encoding="utf-8") as f:
