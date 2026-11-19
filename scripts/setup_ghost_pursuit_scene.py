@@ -520,10 +520,10 @@ def replace_ghost_mesh_from_team_model(ghost_obj, scene):
     scale_factor = target_height / raw_height
 
     for v in bm.verts:
-        # 水平方向略微收攏雙臂展開寬度 (0.78x)，使碰撞圓柱直徑約 0.87m (半徑 0.435m)，
-        # 在保持高挑恐怖身形的同時，能靈活繞過地下室廢車與樓梯轉角
-        v.co.x = (v.co.x - cx) * scale_factor * 0.78
-        v.co.y = (v.co.y - cy) * scale_factor * 0.78
+        # 水平方向略微收攏雙臂展開寬度 (0.68x)，使碰撞圓柱直徑約 0.76m (半徑 0.38m)，
+        # 在保持高挑恐怖身形的同時，能順暢通過地下室廢車與東牆之間的 1.14m 通道及樓梯轉角
+        v.co.x = (v.co.x - cx) * scale_factor * 0.68
+        v.co.y = (v.co.y - cy) * scale_factor * 0.68
         v.co.z = (v.co.z - cz) * scale_factor
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
