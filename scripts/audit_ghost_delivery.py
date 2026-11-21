@@ -31,6 +31,18 @@ for name in ('player', 'player_camera_firstperson', 'Ghost', 'Ghost_Armature', '
         raise RuntimeError(f'Missing runtime object: {name}')
 if not any(c.module == 'ghost_pursuit_controller.update' for c in scene.objects['Ghost'].game.controllers):
     raise RuntimeError('Ghost module is not attached')
+modules = {Path(name).stem for name in build['embedded_sha256']}
+report['bindings'] = []
+for obj in scene.objects:
+    for component in obj.game.components:
+        if component.module not in modules:
+            raise RuntimeError(f'Unshipped component module: {obj.name}: {component.module}')
+        report['bindings'].append({'object': obj.name, 'module': component.module, 'component': component.name})
+    for controller in obj.game.controllers:
+        if controller.type == 'PYTHON':
+            if controller.mode != 'MODULE' or controller.module.split('.')[0] not in modules:
+                raise RuntimeError(f'Unshipped Python controller: {obj.name}: {controller.name}')
+            report['bindings'].append({'object': obj.name, 'module': controller.module})
 ui = scene.objects['Delta Round UI']
 for key, relative in [('intro_movie', 'assets/opening.mp4'), ('escape_font', 'assets/fonts/NotoSansTC.ttf'),
                       ('eye_tracker_script', 'scripts/eye_tracker_daemon.py')]:

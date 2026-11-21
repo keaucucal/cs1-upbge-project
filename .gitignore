@@ -24,3 +24,7 @@ __pycache__/
 
 /upbge-0.50-windows-x64/
 Thumbs.db
+
+# Reproducible PLAY staging directories and archives.
+/artifacts/ghost-escape-play*/
+/artifacts/ghost-escape-play*.zip
