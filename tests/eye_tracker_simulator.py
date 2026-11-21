@@ -11,7 +11,7 @@ args = parser.parse_args()
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 sock.bind(('127.0.0.1', 39512))
 sock.setblocking(False)
-barrier, sequence, opened = '', 0, True
+barrier, sequence, opened, silent = '', 0, True, False
 last_ping = time.monotonic()
 try:
     while time.monotonic() - last_ping < 8:
@@ -26,9 +26,11 @@ try:
                 barrier = packet.get('barrier', '')
                 last_ping = time.monotonic()
             if command == 'diagnostic_closed': opened = False
+            if command == 'diagnostic_silence': silent = True
         sequence += 1
-        sock.sendto(json.dumps({'session':args.session,'seq':sequence,'barrier':barrier,
-            'status':'ready','frame':True,'eyes_open':opened,'face_detected':opened}).encode(), ('127.0.0.1',39511))
+        if not silent:
+            sock.sendto(json.dumps({'session':args.session,'seq':sequence,'barrier':barrier,
+                'status':'ready','frame':True,'eyes_open':opened,'face_detected':opened}).encode(), ('127.0.0.1',39511))
         time.sleep(.025)
 finally:
     sock.close()

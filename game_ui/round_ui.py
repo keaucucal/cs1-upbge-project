@@ -15,6 +15,7 @@ PHASE = "round_phase"
 RETRY_KEY = "delta_round_ui_retry"
 TITLE, INTRO, PLAYING, SUCCESS, FAILURE = "title", "intro", "playing", "success", "failure"
 WAITING = 'camera_wait'
+CAMERA_FAULT = 'camera_fault'
 CAPTURE = 'capture'
 CAPTURE_SECONDS = 1.0
 LABELS = ("title", "start", "objective", "success", "failure", "retry", "menu")
@@ -84,6 +85,7 @@ class RoundUI(bge.types.KX_PythonComponent):
         escape_runtime.reset(self.scene)
         self.object['round_mode'] = bge.logic.globalDict.pop('delta_round_mode', None)
         self.camera = None
+        self.resume_phase = PLAYING
         self.object['camera_ready'] = False
         self.object['camera_error'] = ''
         if hasattr(self.scene, 'onRemove'):
@@ -111,11 +113,28 @@ class RoundUI(bge.types.KX_PythonComponent):
             self.object['camera_ready'] = self.camera.ready
             self.object['camera_error'] = self.camera.error
             self.object['camera_eyes_open'] = self.camera.eyes_open
-            if self.camera.error and self.object.get(PHASE) == PLAYING:
-                self.object[PHASE] = WAITING
+            if self.camera.error and self.object.get(PHASE) != CAMERA_FAULT:
+                if self.object[PHASE] != WAITING:
+                    self.resume_phase = self.object[PHASE]
+                    self.pause_time = bge.logic.getRealTime()
+                self.object[PHASE] = CAMERA_FAULT
+                escape_runtime.set_gameplay_paused(self.scene, True)
+
+    def require_tracking_frame(self):
+        """Hold a room return until the live daemon acknowledges a new frame."""
+        if self.camera is not None:
+            self.camera.require_frame()
+            self.enter_play()
+            self.sync_phase()
 
     def enter_play(self):
-        self.object[PHASE] = (WAITING if self.camera is not None and not self.camera.ready else PLAYING)
+        self.resume_phase = PLAYING
+        waiting = self.camera is not None and not self.camera.ready
+        self.pause_time = bge.logic.getRealTime()
+        self.object[PHASE] = WAITING if waiting else PLAYING
+        escape_runtime.set_gameplay_paused(self.scene, waiting)
+        if self.camera is not None and self.camera.error:
+            self.poll_camera()
 
     def sync_phase(self):
         phase = self.object[PHASE]
@@ -144,11 +163,11 @@ class RoundUI(bge.types.KX_PythonComponent):
         if action == "start":
             if self.object[PHASE] != TITLE or self.object.get('round_mode') is None:
                 return
+            self.object[PHASE] = INTRO
             if self.object['round_mode'] == 'camera':
                 self.camera = round_camera.Camera(bge.logic.expandPath(self.object.get(
                     'eye_tracker_script', '//../scripts/eye_tracker_daemon.py')), bge.logic.getRealTime)
                 self.poll_camera()
-            self.object[PHASE] = INTRO
             self.intro_error = None
             try:
                 self.movie = intro.Movie(self.scene, self.object.get(
@@ -156,6 +175,15 @@ class RoundUI(bge.types.KX_PythonComponent):
             except Exception as error:
                 self.intro_error = str(error)
                 print('Opening playback error:', error)
+        elif action == 'reconnect':
+            if self.object[PHASE] != CAMERA_FAULT:
+                return
+            self.close_camera()
+            self.object['camera_error'] = ''
+            self.camera = round_camera.Camera(bge.logic.expandPath(self.object.get(
+                'eye_tracker_script', '//../scripts/eye_tracker_daemon.py')), bge.logic.getRealTime)
+            self.object[PHASE] = WAITING
+            self.poll_camera()
         else:
             if action not in ('retry', 'menu'):
                 return
@@ -200,15 +228,19 @@ class RoundUI(bge.types.KX_PythonComponent):
         if bge.logic.keyboard.inputs[bge.events.ESCKEY].activated:
             self.close_camera()
             return
-        if (self.object.get('camera_error') and
-                bge.logic.keyboard.inputs[bge.events.MKEY].activated):
-            self.activate('menu')
-            return
-        if self.object[PHASE] == WAITING:
-            if bge.logic.keyboard.inputs[bge.events.MKEY].activated:
+        if self.object[PHASE] in (WAITING, CAMERA_FAULT):
+            keys = bge.logic.keyboard.inputs
+            if keys[bge.events.MKEY].activated:
                 self.activate('menu')
+            elif self.object[PHASE] == CAMERA_FAULT:
+                if keys[bge.events.RKEY].activated:
+                    self.activate('reconnect')
             elif self.camera.ready:
-                self.object[PHASE] = PLAYING
+                pause_duration = bge.logic.getRealTime() - self.pause_time
+                if self.resume_phase == CAPTURE:
+                    self.object['capture_started'] += pause_duration
+                self.object[PHASE] = self.resume_phase
+                escape_runtime.set_gameplay_paused(self.scene, False)
             self.sync_phase()
             return
         if self.object[PHASE] == CAPTURE:
@@ -326,9 +358,10 @@ class RoundUI(bge.types.KX_PythonComponent):
             blf.draw(font, value)
 
     def draw_screen(self, phase):
-        if phase == WAITING or (self.object.get('round_mode') == 'camera' and self.object.get('camera_error')):
+        if phase in (WAITING, CAMERA_FAULT):
             self.rectangle((-4096, -4096, 9472, 8912), (0, 0, 0, .9))
-            self.text('Camera: waiting for a new tracking frame. M: menu', 80, 330)
+            self.text('Camera fault. R: reconnect | M: menu' if phase == CAMERA_FAULT
+                      else 'Camera: waiting for a new tracking frame. M: menu', 80, 330)
             self.text(self.object.get('camera_error', ''), 80, 370, 18)
             return
         if phase == CAPTURE:

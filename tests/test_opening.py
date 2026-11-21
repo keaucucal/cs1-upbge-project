@@ -66,11 +66,28 @@ class Audio:
     def stop(self): self.status = 0
 
 
+class CameraSocket:
+    def __init__(self): self.queue = []; self.closed = False
+    def bind(self, address): pass
+    def setblocking(self, value): pass
+    def sendto(self, data, address): return len(data)
+    def recvfrom(self, size):
+        if not self.queue: raise BlockingIOError()
+        return self.queue.pop(0), ('127.0.0.1', 39512)
+    def close(self): self.closed = True
+
+
+class CameraProcess:
+    def __init__(self): self.terminated = False
+    def poll(self): return 0 if self.terminated else None
+    def wait(self, timeout): self.terminated = True; return 0
+
+
 class OpeningRound(unittest.TestCase):
     def setUp(self):
         self.clock = 0
         self.player = Player()
-        self.owner = {}
+        self.owner = GameObject()
         self.ghost = GameObject()
         self.ghost.worldPosition = Vector((20, 0, 0))
         self.scene = types.SimpleNamespace(objects=Objects({'player': self.player,
@@ -79,12 +96,12 @@ class OpeningRound(unittest.TestCase):
             'Delta Intro Camera': GameObject(),
             'delta_start': GameObject(), 'Ghost': self.ghost}),
             post_draw=[], restart=lambda: None)
-        self.keys = {k: Input() for k in ('space', 'enter', 'f6', 'f7', 'escape', 'menu')}
+        self.keys = {k: Input() for k in ('space', 'enter', 'f6', 'f7', 'escape', 'menu', 'reconnect')}
         self.audio = Audio()
         self.bge = types.SimpleNamespace(
             types=types.SimpleNamespace(KX_PythonComponent=object),
             events=types.SimpleNamespace(SPACEKEY='space', ENTERKEY='enter',
-                F6KEY='f6', F7KEY='f7', ESCKEY='escape', LEFTMOUSE='left', MKEY='menu'),
+                F6KEY='f6', F7KEY='f7', ESCKEY='escape', LEFTMOUSE='left', MKEY='menu', RKEY='reconnect'),
             logic=types.SimpleNamespace(globalDict={}, getCurrentScene=lambda: self.scene,
                 getRealTime=lambda: self.clock, keyboard=types.SimpleNamespace(inputs=self.keys),
                 mouse=types.SimpleNamespace(position=(0, 0), inputs={'left': Input()}),
@@ -107,18 +124,96 @@ class OpeningRound(unittest.TestCase):
         self.ui = self.ui_module.RoundUI()
         self.ui.object = self.owner
         self.ui.start({'Development shortcuts': False})
+        self.owner.components = [self.ui]
 
     def tearDown(self):
         self.ui.close_camera()
         self.file_exists.stop()
         self.modules.stop()
 
+    def camera_boundary(self, count=1):
+        import round_camera
+        sockets = [CameraSocket() for _ in range(count * 2)]
+        processes = [CameraProcess() for _ in range(count)]
+        for boundary in (patch.object(round_camera.socket, 'socket', side_effect=sockets),
+                         patch.object(round_camera.subprocess, 'Popen', side_effect=processes)):
+            boundary.start()
+            self.addCleanup(boundary.stop)
+        self.ui.activate('camera')
+        return sockets, processes
+
+    def tracking_frame(self, receiver, sequence=1, opened=False):
+        import json
+        camera = self.ui.camera
+        receiver.queue.append(json.dumps({'session': camera.session, 'seq': sequence,
+            'status': 'ready', 'frame': True, 'barrier': camera.barrier,
+            'eyes_open': opened, 'face_detected': opened}).encode())
+
+    def test_repeated_reconnect_failure_does_not_consume_capture_presentation(self):
+        sockets, processes = self.camera_boundary(3)
+        self.tracking_frame(sockets[0])
+        self.ui.update()
+        self.ui.movie.close(); self.ui.movie = None
+        self.ui.enter_play(); self.ui.sync_phase()
+        self.assertTrue(self.ui_module.begin_capture(self.scene))
+        self.clock = .25
+        processes[0].terminated = True
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'camera_fault')
+        self.clock = 20
+        processes[1].terminated = True
+        self.ui.activate('reconnect')
+        self.assertEqual(self.owner['round_phase'], 'camera_fault')
+        self.clock = 40
+        self.ui.activate('reconnect')
+        self.tracking_frame(sockets[4])
+        self.ui.update()
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'capture')
+        self.clock = 40.74
+        self.tracking_frame(sockets[4], 2)
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'capture')
+        self.clock = 40.76
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'failure')
+
+    def test_camera_timeout_boundaries_and_healthy_closed_frames(self):
+        import escape_runtime
+        sockets, _ = self.camera_boundary(2)
+        self.clock = 10
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'intro')
+        self.clock = 10.001
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'camera_fault')
+        self.assertIn('10 seconds', self.owner['camera_error'])
+        self.ui.activate('reconnect')
+        self.clock = 11
+        self.tracking_frame(sockets[2], opened=False)
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'intro')
+        self.ui.movie.close(); self.ui.movie = None
+        self.ui.enter_play(); self.ui.sync_phase()
+        self.assertFalse(self.ui_module.eyes_open(self.scene))
+        self.clock = 13
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'playing')
+        self.clock = 13.001
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'camera_fault')
+        self.assertIn('2 seconds', self.owner['camera_error'])
+        self.assertTrue(self.player.suspended)
+        before = escape_runtime.get_round().view()
+        self.assertEqual(escape_runtime.interact(self.scene, 'office_door'), before)
+        self.assertFalse(self.ui_module.begin_capture(self.scene))
+
     def test_camera_mode_warms_during_intro_and_waits_for_current_frame(self):
         import round_camera
         with patch.object(round_camera.subprocess, 'Popen', side_effect=OSError('camera unavailable in boundary test')):
             self.ui.activate('camera')
         self.assertEqual(self.owner['round_mode'], 'camera')
-        self.assertEqual(self.owner['round_phase'], 'intro')
+        self.assertEqual(self.owner['round_phase'], 'camera_fault')
         self.clock = 43
         self.audio.position = 43
         self.ui.update()
@@ -181,6 +276,75 @@ class OpeningRound(unittest.TestCase):
         self.assertTrue(process.terminated)
         self.assertTrue(rx.closed and tx.closed)
         self.assertEqual(self.owner['round_phase'], 'title')
+
+    def test_camera_fault_reconnect_preserves_progress_and_remaining_exit_protection(self):
+        import json
+        import round_camera
+        import escape_runtime
+        class Socket:
+            def __init__(self): self.queue = []; self.closed = False
+            def bind(self, address): pass
+            def setblocking(self, value): pass
+            def sendto(self, data, address): return len(data)
+            def recvfrom(self, size):
+                if not self.queue: raise BlockingIOError()
+                return self.queue.pop(0), ('127.0.0.1', 39512)
+            def close(self): self.closed = True
+        class Process:
+            terminated = False
+            def poll(self): return 0 if self.terminated else None
+            def wait(self, timeout): self.terminated = True; return 0
+        sockets = [Socket() for _ in range(4)]
+        processes = [Process(), Process()]
+        with patch.object(round_camera.socket, 'socket', side_effect=sockets), patch.object(round_camera.subprocess, 'Popen', side_effect=processes):
+            self.ui.activate('camera')
+            camera = self.ui.camera
+            def frame(rx, cam, seq=1, barrier=None):
+                rx.queue.append(json.dumps({'session':cam.session, 'seq':seq, 'status':'ready',
+                    'frame':True, 'barrier':barrier or cam.barrier, 'eyes_open':False}).encode())
+            frame(sockets[0], camera)
+            self.ui.update()
+            self.ui.movie.close(); self.ui.movie = None
+            self.ui.enter_play(); self.ui.sync_phase()
+            for marker in ('office_inside', 'office_door_outside'):
+                self.scene.objects[marker] = GameObject()
+            escape_runtime.interact(self.scene, 'office_door')
+            escape_runtime.interact(self.scene, 'key')
+            escape_runtime.interact(self.scene, 'room_return')
+            self.assertEqual(self.owner['round_phase'], 'camera_wait')
+            old_barrier = camera.barrier
+            self.clock = .2
+            frame(sockets[0], camera, 2)
+            self.ui.update()
+            self.assertEqual(self.owner['round_phase'], 'playing')
+            self.clock = .9
+            processes[0].terminated = True
+            self.ui.update()
+            self.assertEqual(self.owner['round_phase'], 'camera_fault')
+            self.assertTrue(self.player.suspended)
+            remaining = escape_runtime.grace_remaining(self.scene)
+            self.assertGreater(remaining, 0)
+            player_position = self.player.worldPosition.copy()
+            self.clock = 50
+            self.ui.activate('reconnect')
+            replacement = self.ui.camera
+            self.assertTrue(processes[0].terminated)
+            self.assertEqual(self.owner['round_phase'], 'camera_wait')
+            self.assertEqual(escape_runtime.grace_remaining(self.scene), remaining)
+            # A delayed packet from the closed session cannot release the replacement.
+            frame(sockets[2], camera, 10, old_barrier)
+            self.ui.update()
+            self.assertEqual(self.owner['round_phase'], 'camera_wait')
+            frame(sockets[2], replacement)
+            self.clock = 51
+            self.ui.update()
+            self.assertEqual(self.owner['round_phase'], 'playing')
+            self.assertEqual(escape_runtime.get_round().view().inventory, ('key',))
+            self.assertEqual(self.player.worldPosition.xyz, player_position.xyz)
+            self.assertAlmostEqual(escape_runtime.grace_remaining(self.scene), remaining)
+            self.assertFalse(self.ui_module.eyes_open(self.scene))
+            self.ui.activate('menu')
+            self.assertTrue(processes[1].terminated)
 
     def test_start_requires_explicit_mode_choice(self):
         self.ui.activate('start')
