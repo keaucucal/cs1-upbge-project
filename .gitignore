@@ -1,4 +1,5 @@
 .DS_Store
+*.blend
 *.blend[0-9]*
 *.mov
 __pycache__/
@@ -7,8 +8,7 @@ __pycache__/
 .env.*
 !.env.example
 .scratch/
-/upbge-0.50-windows-x64/
-Thumbs.db
+.eye_venv/
 
 /3D場景/**/*.blend
 /3D場景/**/*.fbx
@@ -18,3 +18,9 @@ Thumbs.db
 # Reproducible downloaded opening movie (scripts/fetch_opening.py).
 /assets/*.mp4
 /assets/*.download
+!/3d建模/*.blend
+/3d建模/台達場景.blend
+!/鬼_動補_*.blend
+
+/upbge-0.50-windows-x64/
+Thumbs.db
