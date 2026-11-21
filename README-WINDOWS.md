@@ -27,4 +27,4 @@ blender.exe -b artifacts/ghost-escape.blend --python-exit-code 1 --python script
 
 ## 取得完整建置來源
 
-此 PLAY 包包含與副本一致的執行原始碼，不包含所有原始場景與房間素材。完整來源請由 `https://github.com/keaucucal/cs1-upbge-project` 取得，checkout `manifest.json` 的 `source_commit`。組員主場景來源為提交 `7760599` 的 `鬼_動補_1119.blend`，逃脫流程來源為 `5d9e566`；原始資產在各自歷史中保留，未由交付副本覆寫。依該 checkout 的 builder 及素材說明重新建置，不在此 PLAY 包直接執行不完整的建置流程。
+此 PLAY 包包含與副本一致的執行原始碼，不包含所有原始場景與房間素材。完整來源為交付者的 `codex/ghost-escape-integration` Git 歷史，checkout `manifest.json` 的 `source_commit`。若 GitHub 儲存庫 `https://github.com/keaucucal/cs1-upbge-project` 尚未包含該提交，需由交付者提供該分支或 Git bundle，再以相同提交重建。組員主場景來源為提交 `7760599` 的 `鬼_動補_1119.blend`，逃脫流程來源為 `5d9e566`；原始資產在各自歷史中保留，未由交付副本覆寫。依該 checkout 的 builder 及素材說明重新建置，不在此 PLAY 包直接執行不完整的建置流程。

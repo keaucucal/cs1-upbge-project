@@ -67,13 +67,16 @@ class EntryDiagnostic(bge.types.KX_PythonComponent):
                 player.worldPosition = Vector((37.966, -15.955, 3.98))
                 ghost.worldPosition = Vector((37.966, -20.5, 3.92))
                 self.stage = 'aim'
+                self.aim_ticks = 0
                 self.started = now
             else:
                 raise AssertionError((phase, ui.intro_error))
         elif self.stage == 'aim':
-            camera.worldOrientation = (ghost.worldPosition + Vector((.20, 0, 1.25)) - camera.worldPosition).to_track_quat('-Z', 'Y').to_matrix()
-            if now - self.started > .5:
-                assert ghost.get('state') == 'FROZEN', ghost.get('state')
+            self.aim_ticks += 1
+            camera.worldOrientation = (ghost.worldPosition + Vector((0, 0, .55)) - camera.worldPosition).to_track_quat('-Z', 'Y').to_matrix()
+            if now - self.started > .5 and self.aim_ticks >= 3:
+                self.record('gaze_fixture_chest_ray', center_hit=bge.logic.globalDict.get('reticle_target'), player=list(player.worldPosition), ghost=list(ghost.worldPosition), camera=list(camera.worldPosition))
+                assert ghost.get('state') == 'FROZEN', (ghost.get('state'), bge.logic.globalDict.get('reticle_target'))
                 self.frozen = ghost.worldPosition.copy()
                 self.stage = 'frozen'
                 self.started = now
@@ -81,6 +84,16 @@ class EntryDiagnostic(bge.types.KX_PythonComponent):
             assert (ghost.worldPosition - self.frozen).length < .02
             if now - self.started > .5:
                 self.record('direct_gaze_freezes_ghost', position=list(ghost.worldPosition))
+                self.stage = 'head'
+                self.aim_ticks = 0
+                self.started = now
+        elif self.stage == 'head':
+            self.aim_ticks += 1
+            camera.worldOrientation = (ghost.worldPosition + Vector((.20, 0, 1.25)) - camera.worldPosition).to_track_quat('-Z', 'Y').to_matrix()
+            if now - self.started > .5 and self.aim_ticks >= 3:
+                upper = scene.objects.get('Ghost_Upper_Hitbox')
+                self.record('gaze_fixture_head_ray', center_hit=bge.logic.globalDict.get('reticle_target'), upper_hitbox=list(upper.worldPosition) if upper else None, ghost=list(ghost.worldPosition))
+                assert ghost.get('state') == 'FROZEN', ghost.get('state')
                 camera.worldOrientation = Vector((0, 0, 1)).to_track_quat('-Z', 'Y').to_matrix()
                 self.stage = 'pursuit'
                 self.started = now

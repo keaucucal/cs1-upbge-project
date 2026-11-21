@@ -1,0 +1,20 @@
+{
+  "python": "3.9.6 (default, Oct 19 2026, 19:18:13) \n[Clang 21.0.0 (clang-2100.4.1.1)]",
+  "executable": "/Applications/Xcode.app/Contents/Developer/usr/bin/python3",
+  "platform": "macOS-26.6.2-arm64-arm-64bit",
+  "machine": "arm64",
+  "pointer_bits": 64,
+  "webcam_test": "NOT RUN",
+  "assets": {
+    "scripts/models/face_landmarker.task": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+    "assets/opening.mp4": "64c4ff61ef158edc61ee3ccb4c535b4be86c9ae2c2adedb7a824f0bd17999ef9",
+    "assets/fonts/NotoSansTC.ttf": "864727d210d54f2537bbe23b3a839436c3992af72de9322af5270897246bd44f"
+  },
+  "dependencies": {},
+  "errors": [
+    "Installer requires 64-bit Python 3.11 or 3.12",
+    "cv2: No module named 'cv2'",
+    "mediapipe: No module named 'mediapipe'"
+  ],
+  "status": "FAILED"
+}

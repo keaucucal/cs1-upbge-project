@@ -17,7 +17,7 @@ manifest = verify(root)
 build = json.loads((root / 'artifacts/ghost-escape.json').read_text(encoding='utf-8'))
 if Path(bpy.data.filepath).resolve() != (root / 'artifacts/ghost-escape.blend').resolve():
     raise RuntimeError('Open the packaged scene before auditing')
-report = {'engine': bpy.app.version_string, 'embedded': {}, 'paths': {}, 'webcam_test': 'NOT RUN'}
+report = {'scene_sha256': hashlib.sha256(Path(bpy.data.filepath).read_bytes()).hexdigest(), 'engine': bpy.app.version_string, 'embedded': {}, 'paths': {}, 'webcam_test': 'NOT RUN'}
 for name, expected in build['embedded_sha256'].items():
     text = bpy.data.texts.get(Path(name).name)
     actual = hashlib.sha256(text.as_string().encode()).hexdigest() if text else None
