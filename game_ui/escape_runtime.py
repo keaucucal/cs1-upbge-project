@@ -1,5 +1,6 @@
 """UPBGE adapter for the single round interface and line-of-sight E interactions."""
 import bge
+import math
 from mathutils import Euler
 from escape_flow import EscapeRound
 
@@ -7,6 +8,7 @@ _round = None
 _scene = None
 _prompt = ''
 _font = None
+_initial_world = None
 
 
 def get_round():
@@ -16,9 +18,40 @@ def get_round():
 
 
 def reset(scene):
-    global _round, _scene, _prompt
+    global _round, _scene, _prompt, _initial_world
+    camera = scene.objects['player_camera_firstperson']
+    ghost = scene.objects.get('Ghost')
+    if _scene is not scene:
+        _initial_world = {
+            'camera_orientation': camera.localOrientation.copy(),
+            'lens': camera.lens,
+            'ghost_position': ghost.worldPosition.copy() if ghost is not None else None,
+            'ghost_orientation': ghost.worldOrientation.copy() if ghost is not None and hasattr(ghost.worldOrientation, 'copy') else None,
+        }
     _round, _scene, _prompt = EscapeRound(), scene, ''
     apply_view(scene, None)
+    camera.localOrientation = _initial_world['camera_orientation']
+    camera.lens = _initial_world['lens']
+    for component in getattr(camera, 'components', ()):
+        component.ui_was_playing = False
+    if ghost is not None:
+        ghost.worldPosition = _initial_world['ghost_position']
+        if _initial_world['ghost_orientation'] is not None:
+            ghost.worldOrientation = _initial_world['ghost_orientation']
+        ghost.worldLinearVelocity = (0, 0, 0)
+        ghost.worldAngularVelocity = (0, 0, 0)
+        for key in list(ghost.getPropertyNames()) if hasattr(ghost, 'getPropertyNames') else list(ghost):
+            if key.startswith('_') or key in ('capture_timer', 'is_direct_gaze', 'state'):
+                del ghost[key]
+        ghost['state'] = 'PAUSED'
+        ghost['capture_timer'] = 0.0
+    player = scene.objects['player']
+    player['captured'] = False
+    bge.logic.globalDict.pop('player_captured', None)
+    try:
+        bge.constraints.getCharacter(player).walkDirection = (0, 0, 0)
+    except (AttributeError, TypeError):
+        pass
 
 
 def apply_view(scene, previous):
@@ -54,6 +87,9 @@ def apply_view(scene, previous):
 
 def interact(scene, identity):
     """Apply one targeted E action and synchronize the world and result screen."""
+    import round_ui
+    if not round_ui.is_playing(scene) or check_capture(scene):
+        return get_round().view()
     previous = get_round().view()
     get_round().interact(identity)
     apply_view(scene, previous)
@@ -63,8 +99,32 @@ def interact(scene, identity):
     return get_round().view()
 
 
+def check_capture(scene):
+    """Check proximity and an unobstructed body-to-body ray before any E action."""
+    import round_ui
+    if not round_ui.is_playing(scene) or get_round().view().scene != 'delta':
+        return False
+    ghost = scene.objects.get('Ghost')
+    if ghost is None:
+        return False
+    player = scene.objects['player']
+    distance = ghost.worldPosition - player.worldPosition
+    if math.hypot(distance[0], distance[1]) > .92 or abs(distance[2]) > 1.65:
+        return False
+    hit, _, _ = player.rayCast(ghost.worldPosition, player.worldPosition, 0, '', 0, 0)
+    while hit is not None and hit is not ghost:
+        parent = getattr(hit, 'parent', None)
+        if parent is None:
+            return False
+        hit = parent
+    return round_ui.begin_capture(scene)
+
+
 def update(scene):
     global _prompt
+    if check_capture(scene):
+        _prompt = ''
+        return
     game = get_round()
     camera = scene.active_camera
     start = camera.worldPosition.copy()

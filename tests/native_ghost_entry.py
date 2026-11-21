@@ -94,6 +94,7 @@ class EntryDiagnostic(bge.types.KX_PythonComponent):
             self.record('connected_cross_floor_navmesh', points=len(path))
             ui.activate('menu')
             self.record('done')
+            self.stage = 'done'
             bge.logic.endGame()
         if now - self.started > 70:
             raise AssertionError('native entry timeout')

@@ -1163,14 +1163,15 @@ def disable_player_controls(player, camera):
                 comp.turn_speed = 0.0
 
 
-def update_capture_sequence(ghost, player, camera, dt):
+def update_capture_sequence(ghost, player, camera, dt, lock_controls=True):
     """
     捕獲（玩家死亡）演出：
     1. 鎖定玩家與鬼的移動
     2. 鏡頭快速且平滑地轉向鬼的中心並微幅拉近焦距，給玩家明確的被抓壓迫感
     3. 倒數結束後重置本局 (`restartGame()`)
     """
-    disable_player_controls(player, camera)
+    if lock_controls:
+        disable_player_controls(player, camera)
 
     if camera is not None:
         cam_pos = camera.worldPosition
@@ -1222,12 +1223,18 @@ def update_reticle_circle_aspect(camera, scene):
 def update_integrated(cont, scene, ghost, player, camera, navmesh, steering):
     """Run the preserved navigation/animation inside the shared round lifecycle."""
     import round_ui
+    import escape_runtime
     fps = bge.logic.getAverageFrameRate()
     dt = max(1.0 / 240.0, min(0.05, 1.0 / fps if fps > 1.0 else 1.0 / 60.0))
+    if round_ui.is_playing(scene):
+        escape_runtime.check_capture(scene)
     if not round_ui.is_playing(scene):
         ghost['state'] = 'PAUSED'
         stop_ghost_horizontal_motion(ghost, cont, steering)
         update_ghost_walk_animation(ghost, scene, False, dt)
+        if scene.objects[round_ui.UI_NAME].get(round_ui.PHASE) == round_ui.CAPTURE:
+            ghost['state'] = 'CAPTURED'
+            update_capture_sequence(ghost, player, camera, dt, lock_controls=False)
         return
     update_reticle_circle_aspect(camera, scene)
     set_reticle_color(scene, RETICLE_COLOR_OPEN)
