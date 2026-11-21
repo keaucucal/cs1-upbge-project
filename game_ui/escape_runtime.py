@@ -189,7 +189,7 @@ def draw_hud(ui):
     names = {'key': '鑰匙', 'crowbar': '撬棍', 'usb': 'USB'}
     lines = [(view.objective, 30, 30),
              ('持有：' + ('、'.join(names[x] for x in view.inventory) or '無'), 30, 65),
-             (view.message, 30, 100), (_prompt, 470, 600), ('M 回主選單', 1080, 30), ('純準心模式', 1080, 65)]
+             (view.message, 30, 100), (_prompt, 470, 600), ('M 回主選單', 1080, 30), ('攝影機模式' if ui.object.get('round_mode') == 'camera' else '純準心模式', 1080, 65)]
     ui.rectangle((16, 8, 735, 111), (.01, .02, .025, .78))
     if _prompt:
         ui.rectangle((440, 560, 800, 65), (.01, .02, .025, .80))

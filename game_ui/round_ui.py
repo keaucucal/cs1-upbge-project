@@ -5,6 +5,7 @@ from collections import OrderedDict
 import bge
 import intro
 import escape_runtime
+import round_camera
 
 UI_NAME = "Delta Round UI"
 PLAYER_NAME = "player"
@@ -13,13 +14,14 @@ TITLE_CAMERA = "REAL_Camera_Exterior"
 PHASE = "round_phase"
 RETRY_KEY = "delta_round_ui_retry"
 TITLE, INTRO, PLAYING, SUCCESS, FAILURE = "title", "intro", "playing", "success", "failure"
+WAITING = 'camera_wait'
 CAPTURE = 'capture'
 CAPTURE_SECONDS = 1.0
 LABELS = ("title", "start", "objective", "success", "failure", "retry", "menu")
 
 # Rectangles use a 1280 × 720 reference canvas with a top-left origin.
 BUTTONS = {
-    TITLE: (("crosshair", (112, 386, 390, 62)),),
+    TITLE: (("camera", (112, 386, 390, 62)), ("crosshair", (112, 460, 390, 62))),
     SUCCESS: (("menu", (509, 404, 262, 62)),),
     FAILURE: (
         ("retry", (362, 404, 262, 62)),
@@ -29,7 +31,15 @@ BUTTONS = {
 
 
 def is_playing(scene):
-    return scene.objects[UI_NAME].get(PHASE) == PLAYING
+    owner = scene.objects[UI_NAME]
+    return (owner.get(PHASE) == PLAYING and
+            (owner.get('round_mode') != 'camera' or
+             (owner.get('camera_ready', False) and not owner.get('camera_error', ''))))
+
+
+def eyes_open(scene):
+    owner = scene.objects[UI_NAME]
+    return owner.get('round_mode') != 'camera' or owner.get('camera_eyes_open', False)
 
 
 def center_mouse():
@@ -73,6 +83,11 @@ class RoundUI(bge.types.KX_PythonComponent):
         self.debug = args["Development shortcuts"]
         escape_runtime.reset(self.scene)
         self.object['round_mode'] = bge.logic.globalDict.pop('delta_round_mode', None)
+        self.camera = None
+        self.object['camera_ready'] = False
+        self.object['camera_error'] = ''
+        if hasattr(self.scene, 'onRemove'):
+            self.scene.onRemove.append(self.close_camera)
         self.movie = None
         self.intro_error = None
         self.shaders = None
@@ -84,12 +99,30 @@ class RoundUI(bge.types.KX_PythonComponent):
         self.sync_phase()
         self.scene.post_draw.append(self.draw)
 
+    def close_camera(self, *args):
+        if self.camera is not None:
+            self.camera.close()
+            self.camera = None
+        self.object['camera_ready'] = False
+
+    def poll_camera(self):
+        if self.camera is not None:
+            self.camera.poll()
+            self.object['camera_ready'] = self.camera.ready
+            self.object['camera_error'] = self.camera.error
+            self.object['camera_eyes_open'] = self.camera.eyes_open
+            if self.camera.error and self.object.get(PHASE) == PLAYING:
+                self.object[PHASE] = WAITING
+
+    def enter_play(self):
+        self.object[PHASE] = (WAITING if self.camera is not None and not self.camera.ready else PLAYING)
+
     def sync_phase(self):
         phase = self.object[PHASE]
         if phase == self.displayed_phase:
             return
 
-        playing = phase == PLAYING
+        playing = is_playing(self.scene)
         self.scene.active_camera = self.scene.objects[
             TITLE_CAMERA if phase == TITLE else ("Delta Intro Camera" if phase == INTRO else GAME_CAMERA)
         ]
@@ -105,12 +138,16 @@ class RoundUI(bge.types.KX_PythonComponent):
         self.displayed_phase = phase
 
     def activate(self, action):
-        if action == 'crosshair' and self.object[PHASE] == TITLE:
-            self.object['round_mode'] = 'crosshair'
+        if action in ('crosshair', 'camera') and self.object[PHASE] == TITLE:
+            self.object['round_mode'] = action
             action = 'start'
         if action == "start":
             if self.object[PHASE] != TITLE or self.object.get('round_mode') is None:
                 return
+            if self.object['round_mode'] == 'camera':
+                self.camera = round_camera.Camera(bge.logic.expandPath(self.object.get(
+                    'eye_tracker_script', '//../scripts/eye_tracker_daemon.py')), bge.logic.getRealTime)
+                self.poll_camera()
             self.object[PHASE] = INTRO
             self.intro_error = None
             try:
@@ -130,7 +167,14 @@ class RoundUI(bge.types.KX_PythonComponent):
             escape_runtime.reset(self.scene)
             self.object['capture_started'] = 0.0
             self.intro_error = None
-            self.object[PHASE] = PLAYING if action == 'retry' else TITLE
+            if action == 'retry':
+                if self.camera is not None:
+                    self.camera.require_frame()
+                    self.poll_camera()
+                self.enter_play()
+            else:
+                self.close_camera()
+                self.object[PHASE] = TITLE
             if action == 'menu':
                 self.object['round_mode'] = None
         self.sync_phase()
@@ -152,6 +196,21 @@ class RoundUI(bge.types.KX_PythonComponent):
         return None
 
     def update(self):
+        self.poll_camera()
+        if bge.logic.keyboard.inputs[bge.events.ESCKEY].activated:
+            self.close_camera()
+            return
+        if (self.object.get('camera_error') and
+                bge.logic.keyboard.inputs[bge.events.MKEY].activated):
+            self.activate('menu')
+            return
+        if self.object[PHASE] == WAITING:
+            if bge.logic.keyboard.inputs[bge.events.MKEY].activated:
+                self.activate('menu')
+            elif self.camera.ready:
+                self.object[PHASE] = PLAYING
+            self.sync_phase()
+            return
         if self.object[PHASE] == CAPTURE:
             if bge.logic.getRealTime() - self.object['capture_started'] >= CAPTURE_SECONDS:
                 self.object[PHASE] = FAILURE
@@ -171,7 +230,7 @@ class RoundUI(bge.types.KX_PythonComponent):
             try:
                 if self.movie.update(bge.logic.getRealTime(), keys[bge.events.SPACEKEY].active):
                     self.movie = None
-                    self.object[PHASE] = PLAYING
+                    self.enter_play()
                     self.sync_phase()
             except Exception as error:
                 self.movie.close()
@@ -267,6 +326,11 @@ class RoundUI(bge.types.KX_PythonComponent):
             blf.draw(font, value)
 
     def draw_screen(self, phase):
+        if phase == WAITING or (self.object.get('round_mode') == 'camera' and self.object.get('camera_error')):
+            self.rectangle((-4096, -4096, 9472, 8912), (0, 0, 0, .9))
+            self.text('Camera: waiting for a new tracking frame. M: menu', 80, 330)
+            self.text(self.object.get('camera_error', ''), 80, 370, 18)
+            return
         if phase == CAPTURE:
             return
         if phase == INTRO:
@@ -302,10 +366,10 @@ class RoundUI(bge.types.KX_PythonComponent):
             if action == hovered:
                 color = tuple(channel + 0.12 for channel in color[:3]) + (1,)
             self.rectangle(rect, color)
-            if action == 'crosshair':
+            if action in ('crosshair', 'camera'):
                 import blf
                 if not hasattr(self, 'mode_font'):
                     self.mode_font = blf.load(bge.logic.expandPath(self.object['escape_font']))
-                self.text('純準心模式開始', x + 35, y + 40, 28, self.mode_font)
+                self.text('攝影機模式開始' if action == 'camera' else '純準心模式開始', x + 35, y + 40, 28, self.mode_font)
             else:
                 self.label(action, x + width / 2, y + height / 2, 37)

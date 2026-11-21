@@ -1,0 +1,30 @@
+[
+  {
+    "check": "title_closed_start_warms_waits",
+    "simulation": true
+  },
+  {
+    "check": "current_open_frame_and_gaze_freezes",
+    "simulation": true
+  },
+  {
+    "check": "closed_frame_with_direct_gaze_resumes_pursuit",
+    "simulation": true
+  },
+  {
+    "check": "capture_result_retry_keep_process_and_require_frame",
+    "simulation": true
+  },
+  {
+    "check": "fresh_closed_noface_frame_allows_retry",
+    "simulation": true
+  },
+  {
+    "check": "menu_reaps_process",
+    "simulation": true
+  },
+  {
+    "check": "done",
+    "simulation": true
+  }
+]

@@ -1244,17 +1244,19 @@ def update_integrated(cont, scene, ghost, player, camera, navmesh, steering):
         ghost.restorePhysics()
         ghost['_round_physics_paused'] = False
     update_reticle_circle_aspect(camera, scene)
-    set_reticle_color(scene, RETICLE_COLOR_OPEN)
+    opened = round_ui.eyes_open(scene)
+    set_reticle_color(scene, RETICLE_COLOR_OPEN if opened else RETICLE_COLOR_CLOSED)
     center_hit, _, _ = cast_reticle_ray(camera, player)
     direct = check_hollow_circle_direct_gaze(camera, player, ghost, center_hit)
     ghost['is_direct_gaze'] = direct
-    if direct:
+    frozen = direct and opened
+    if frozen:
         ghost['state'] = 'FROZEN'
         stop_ghost_horizontal_motion(ghost, cont, steering)
     else:
         ghost['state'] = 'PURSUIT'
         move_ghost_along_navmesh(ghost, player, navmesh, cont, steering, dt)
-    update_ghost_walk_animation(ghost, scene, not direct, dt)
+    update_ghost_walk_animation(ghost, scene, not frozen, dt)
 
 
 def update(cont):
