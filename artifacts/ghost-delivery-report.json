@@ -1,0 +1,14 @@
+{
+  "source_commit": "7fb83703f3272a7b5ab38a8e3ae0e2278639088d",
+  "zip": "artifacts/ghost-escape-play-release.zip",
+  "zip_bytes": 171168447,
+  "zip_sha256": "92aad2aa707f180fa589e2978880f4824e332bc31ea5c282e3853cc32e5b59bf",
+  "files_verified": 44,
+  "scene_sha256": "a7215ec30d02b2fffe73c05c826bff3bc6b6127c3ef6a5c6e9e082e0787cb908",
+  "scene_bytes": 109009615,
+  "extracted_scene_audit": "PACKAGED_SCENE_AUDIT_PASSED",
+  "natural_intro_chest_head_diagnostic": "PASSED; same exact scene bytes as extracted release",
+  "unit_tests": 34,
+  "windows_human_acceptance": "PENDING",
+  "physical_camera": "NOT RUN"
+}
