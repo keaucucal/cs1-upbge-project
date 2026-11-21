@@ -13,6 +13,8 @@ TITLE_CAMERA = "REAL_Camera_Exterior"
 PHASE = "round_phase"
 RETRY_KEY = "delta_round_ui_retry"
 TITLE, INTRO, PLAYING, SUCCESS, FAILURE = "title", "intro", "playing", "success", "failure"
+CAPTURE = 'capture'
+CAPTURE_SECONDS = 1.0
 LABELS = ("title", "start", "objective", "success", "failure", "retry", "menu")
 
 # Rectangles use a 1280 × 720 reference canvas with a top-left origin.
@@ -42,7 +44,23 @@ def finish_round(scene, outcome):
         raise ValueError(f"Unknown round outcome: {outcome}")
     if not is_playing(scene):
         return False
+    game = escape_runtime.get_round()
+    if game.view().outcome not in (None, outcome):
+        return False
+    if game.view().outcome is None:
+        game.finish(outcome)
     scene.objects[UI_NAME][PHASE] = outcome
+    return True
+
+
+def begin_capture(scene):
+    """Lock failure now; the capture camera is presentation after the result."""
+    if not is_playing(scene) or not escape_runtime.get_round().finish(FAILURE):
+        return False
+    owner = scene.objects[UI_NAME]
+    owner[PHASE] = CAPTURE
+    owner['capture_started'] = bge.logic.getRealTime()
+    scene.objects[PLAYER_NAME].suspendPhysics()
     return True
 
 
@@ -102,9 +120,19 @@ class RoundUI(bge.types.KX_PythonComponent):
                 self.intro_error = str(error)
                 print('Opening playback error:', error)
         else:
-            if action == "retry":
-                bge.logic.globalDict[RETRY_KEY] = True
-            self.scene.restart()
+            if action not in ('retry', 'menu'):
+                return
+            if action == 'retry' and self.object[PHASE] != FAILURE:
+                return
+            if self.movie is not None:
+                self.movie.close()
+                self.movie = None
+            escape_runtime.reset(self.scene)
+            self.object['capture_started'] = 0.0
+            self.intro_error = None
+            self.object[PHASE] = PLAYING if action == 'retry' else TITLE
+            if action == 'menu':
+                self.object['round_mode'] = None
         self.sync_phase()
 
     @staticmethod
@@ -124,6 +152,11 @@ class RoundUI(bge.types.KX_PythonComponent):
         return None
 
     def update(self):
+        if self.object[PHASE] == CAPTURE:
+            if bge.logic.getRealTime() - self.object['capture_started'] >= CAPTURE_SECONDS:
+                self.object[PHASE] = FAILURE
+            self.sync_phase()
+            return
         phase_changed = self.object[PHASE] != self.displayed_phase
         self.sync_phase()
         if phase_changed:
@@ -234,6 +267,8 @@ class RoundUI(bge.types.KX_PythonComponent):
             blf.draw(font, value)
 
     def draw_screen(self, phase):
+        if phase == CAPTURE:
+            return
         if phase == INTRO:
             if self.intro_error:
                 self.rectangle((-4096, -4096, 9472, 8912), (0, 0, 0, 1))

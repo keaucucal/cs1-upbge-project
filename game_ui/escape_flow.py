@@ -85,6 +85,16 @@ class EscapeRound:
                 self.message = '取得' + {'key': '鑰匙', 'crowbar': '撬棍'}[target]
         return self.view()
 
+    def finish(self, outcome):
+        """Lock the first result for this round, including capture before an E action."""
+        if outcome not in ('success', 'failure'):
+            raise ValueError(f'Unknown round outcome: {outcome}')
+        if self.outcome is not None:
+            return False
+        self.outcome = outcome
+        self.message = '逃脫成功' if outcome == 'success' else '逃脫失敗'
+        return True
+
     def view(self):
         inventory = tuple(item for item in ('key', 'crowbar') if item in self.items)
         pickups = tuple(item for item in ('key', 'crowbar')

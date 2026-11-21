@@ -155,6 +155,16 @@ class LabFlowTests(unittest.TestCase):
 
 
 class EscapeFlowTests(unittest.TestCase):
+    def test_capture_locks_failure_before_exit_or_room_interaction(self):
+        game = self.reach_lab()
+        for target in ('usb', 'computer', 'room_return'):
+            game.interact(target)
+        self.assertTrue(game.finish('failure'))
+        game.interact('exit')
+        game.interact('office_door')
+        self.assertEqual((game.view().outcome, game.view().scene), ('failure', 'delta'))
+        self.assertFalse(game.finish('success'))
+
     def reach_lab(self):
         game = EscapeRound()
         for target in ('office_door', 'key', 'crowbar', 'room_return',

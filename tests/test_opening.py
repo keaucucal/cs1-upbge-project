@@ -15,14 +15,18 @@ class Input:
 
 
 class Vector:
-    def copy(self): return self
-    def __sub__(self, other): return self
-    def __mul__(self, other): return self
+    def __init__(self, xyz=(0, 0, 0)): self.xyz = tuple(xyz)
+    def __getitem__(self, index): return self.xyz[index]
+    def copy(self): return Vector(self.xyz)
+    def __sub__(self, other): return Vector(tuple(a-b for a,b in zip(self.xyz, other.xyz)))
+    def __mul__(self, other): return Vector(tuple(a*other for a in self.xyz))
 
 
 class GameObject(dict):
     worldPosition = Vector()
     worldOrientation = types.SimpleNamespace(col=[Vector(), Vector(), Vector()])
+    localOrientation = Vector()
+    lens = 16.5
     def setVisible(self, *args): pass
     def rayCast(self, *args): return (None, None, None)
     def suspendPhysics(self): pass
@@ -67,11 +71,13 @@ class OpeningRound(unittest.TestCase):
         self.clock = 0
         self.player = Player()
         self.owner = {}
+        self.ghost = GameObject()
+        self.ghost.worldPosition = Vector((20, 0, 0))
         self.scene = types.SimpleNamespace(objects=Objects({'player': self.player,
             'Delta Round UI': self.owner, 'player_camera_firstperson': GameObject(),
             'REAL_Camera_Exterior': GameObject(), 'Delta Intro Surface': GameObject(),
             'Delta Intro Camera': GameObject(),
-            'delta_start': GameObject()}),
+            'delta_start': GameObject(), 'Ghost': self.ghost}),
             post_draw=[], restart=lambda: None)
         self.keys = {k: Input() for k in ('space', 'enter', 'f6', 'f7', 'escape', 'menu')}
         self.audio = Audio()
@@ -207,18 +213,77 @@ class OpeningRound(unittest.TestCase):
     def test_failure_retry_resets_every_task_and_skips_opening(self):
         import escape_runtime
         self.play_without_intro()
-        game = self.complete_escape()
+        game = self.complete_escape_without_exit()
         self.assertTrue(self.ui_module.finish_round(self.scene, 'failure'))
         self.ui.update()
         self.assertTrue(self.player.suspended)
         self.ui.activate('retry')
-        self.ui.start({'Development shortcuts': False})
         view = escape_runtime.get_round().view()
         self.assertEqual((view.inventory, view.usb, view.power_on, view.power_unlocked,
                           view.lab_open, view.exit_unlocked, view.outcome),
                          ((), 'absent', False, False, False, False, None))
         self.assertEqual(self.owner['round_phase'], 'playing')
         self.assertFalse(self.player.suspended)
+
+    def complete_escape_without_exit(self):
+        import escape_runtime
+        game = escape_runtime.get_round()
+        for target in ('office_door', 'key', 'crowbar', 'room_return',
+                       'power_door', 'power_panel', 'room_return', 'lab_door',
+                       'usb', 'computer', 'room_return'):
+            game.interact(target)
+        return game
+
+    def test_capture_precedes_room_or_exit_interaction_and_locks_failure_immediately(self):
+        import escape_runtime
+        self.play_without_intro()
+        self.complete_escape_without_exit()
+        self.ghost.worldPosition = Vector((.5, 0, 0))
+        for target in ('exit', 'office_door'):
+            view = escape_runtime.interact(self.scene, target)
+            self.assertEqual((view.outcome, view.scene), ('failure', 'delta'))
+        self.assertEqual(self.owner['round_phase'], 'capture')
+        self.assertTrue(self.player.suspended)
+        self.assertFalse(self.ui_module.finish_round(self.scene, 'success'))
+        self.clock = .99
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'capture')
+        self.clock = 1.0
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'failure')
+
+    def test_wall_or_vertical_separation_prevents_capture(self):
+        import escape_runtime
+        self.play_without_intro()
+        self.ghost.worldPosition = Vector((.5, 0, 1.66))
+        escape_runtime.interact(self.scene, 'exit')
+        self.assertIsNone(escape_runtime.get_round().view().outcome)
+        self.ghost.worldPosition = Vector((.5, 0, 0))
+        wall = GameObject()
+        self.player.rayCast = lambda *args: (wall, None, None)
+        escape_runtime.interact(self.scene, 'exit')
+        self.assertIsNone(escape_runtime.get_round().view().outcome)
+
+    def test_in_place_retry_restores_ghost_camera_and_all_progress(self):
+        import escape_runtime
+        self.play_without_intro()
+        self.complete_escape_without_exit()
+        self.ghost.worldPosition = Vector((.5, 0, 0))
+        self.ghost['state'] = 'FROZEN'
+        self.ghost['_stair_path_index'] = 8
+        camera = self.scene.objects['player_camera_firstperson']
+        camera.lens = 23.5
+        escape_runtime.interact(self.scene, 'office_door')
+        self.clock = 1.0
+        self.ui.update()
+        self.ui.activate('retry')
+        self.assertEqual(self.owner['round_phase'], 'playing')
+        self.assertEqual(tuple(self.ghost.worldPosition.xyz), (20, 0, 0))
+        self.assertEqual(camera.lens, 16.5)
+        self.assertFalse(self.player.suspended)
+        self.assertEqual(escape_runtime.get_round().view().inventory, ())
+        self.assertFalse(escape_runtime.get_round().view().exit_unlocked)
+        self.assertNotIn('_stair_path_index', self.ghost)
 
     def test_missing_movie_is_visible_error_and_never_silently_starts_play(self):
         self.file_exists.stop()
