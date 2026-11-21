@@ -1,0 +1,18 @@
+{
+  "source": "/private/tmp/cs-ghost-ticket-12/鬼_動補_1119.blend",
+  "source_sha256": "17e313a11458f2c8365bbee366d680000d3eca4449086db12d3ce2ddd4020c8b",
+  "output": "/private/tmp/cs-ghost-ticket-12/artifacts/ghost-escape-ticket12.blend",
+  "embedded_sha256": {
+    "game_ui/round_ui.py": "6daae97ade1b8066bd4dae9f0b7d84a35b7cd997efc99d3de2a5a809f9296bf2",
+    "game_ui/escape_flow.py": "7a70aa969c08385ae5327d1c6d043411ba535bb73cdeaa103e397daf9e14bfc6",
+    "game_ui/escape_runtime.py": "97fd42d5b9e72a3e74fb407ee60e0cc6209c88612e883e8b37d7fea0e30ccc71",
+    "game_ui/intro.py": "d784e3e536c6084a366f6a58776a3f8cde4654b5803e7e23bb9d9cb84fa526f3",
+    "game_ui/round_camera.py": "c31c16eee8d830d2ffe60a49b771d2ef810946ac312ad2eedca8ec702a8be85a",
+    "scripts/ghost_pursuit_controller.py": "e0b07018ac2ab48b5d30654355da67a95970da7eb751713964088c5e3a958dff",
+    "scripts/character_controller_basic.py": "379f0a93478f2e785807a886b865702337d1c9dfc266766fef83be6a368ad891",
+    "scripts/character_controller_first_person_camera.py": "f582acdc916d4fa43be98ced836ae2ec05dedde8ce99029846c30f0dce598035"
+  },
+  "objects": 9284,
+  "engine": "5.0.1",
+  "source_preserved": true
+}
