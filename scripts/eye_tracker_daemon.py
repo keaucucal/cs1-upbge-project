@@ -66,9 +66,16 @@ def _is_parent_alive(parent_pid):
     if os.name == "nt":
         try:
             import ctypes
+            from ctypes import wintypes
             SYNCHRONIZE = 0x00100000
             WAIT_OBJECT_0 = 0x00000000
             k32 = ctypes.windll.kernel32
+            k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+            k32.OpenProcess.restype = wintypes.HANDLE
+            k32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+            k32.WaitForSingleObject.restype = wintypes.DWORD
+            k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+            k32.CloseHandle.restype = wintypes.BOOL
             handle = k32.OpenProcess(SYNCHRONIZE, False, int(parent_pid))
             if not handle:
                 return False

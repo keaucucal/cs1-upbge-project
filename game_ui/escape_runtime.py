@@ -70,6 +70,10 @@ def set_gameplay_paused(scene, paused):
     now = bge.logic.getRealTime()
     if paused and _pause_started is None:
         _pause_started = now
+        ghost = scene.objects.get('Ghost')
+        if ghost is not None:
+            ghost.suspendPhysics()
+            ghost['_round_physics_paused'] = True
     elif not paused and _pause_started is not None:
         _grace_until += now - _pause_started
         _pause_started = None
@@ -129,6 +133,10 @@ def interact(scene, identity):
     previous = get_round().view()
     get_round().interact(identity)
     apply_view(scene, previous)
+    if previous.scene != 'delta' and get_round().view().scene == 'delta':
+        ui = scene.objects['Delta Round UI']
+        for component in getattr(ui, 'components', ()):
+            component.require_tracking_frame()
     if get_round().view().outcome == 'success':
         import round_ui
         round_ui.finish_round(scene, round_ui.SUCCESS)
