@@ -22,6 +22,13 @@ class ThirdPerson(bge.types.KX_PythonComponent):
 
     def update(self):
         character = bge.constraints.getCharacter(self.object)
+        scene = bge.logic.getCurrentScene()
+        if 'Delta Round UI' in scene.objects:
+            import round_ui
+            if not round_ui.is_playing(scene):
+                if character is not None:
+                    character.walkDirection = Vector((0.0, 0.0, 0.0))
+                return
         # 捕獲停用或鏡頭暖機等待期間暫停玩家移動，確保公平開局
         if self.move_speed <= 0.0 or self.object.get("warmup_hold", False):
             if character is not None:

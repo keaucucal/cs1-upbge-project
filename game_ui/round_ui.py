@@ -7,8 +7,8 @@ import intro
 import escape_runtime
 
 UI_NAME = "Delta Round UI"
-PLAYER_NAME = "球體"
-GAME_CAMERA = "REAL_Camera_Courtyard"
+PLAYER_NAME = "player"
+GAME_CAMERA = "player_camera_firstperson"
 TITLE_CAMERA = "REAL_Camera_Exterior"
 PHASE = "round_phase"
 RETRY_KEY = "delta_round_ui_retry"
@@ -17,7 +17,7 @@ LABELS = ("title", "start", "objective", "success", "failure", "retry", "menu")
 
 # Rectangles use a 1280 × 720 reference canvas with a top-left origin.
 BUTTONS = {
-    TITLE: (("start", (112, 386, 262, 62)),),
+    TITLE: (("crosshair", (112, 386, 390, 62)),),
     SUCCESS: (("menu", (509, 404, 262, 62)),),
     FAILURE: (
         ("retry", (362, 404, 262, 62)),
@@ -54,12 +54,15 @@ class RoundUI(bge.types.KX_PythonComponent):
         self.player = self.scene.objects[PLAYER_NAME]
         self.debug = args["Development shortcuts"]
         escape_runtime.reset(self.scene)
+        self.object['round_mode'] = bge.logic.globalDict.pop('delta_round_mode', None)
         self.movie = None
         self.intro_error = None
         self.shaders = None
         self.displayed_phase = None
         retry = bge.logic.globalDict.pop(RETRY_KEY, False)
         self.object[PHASE] = PLAYING if retry else TITLE
+        if retry:
+            self.object['round_mode'] = 'crosshair'
         self.sync_phase()
         self.scene.post_draw.append(self.draw)
 
@@ -77,12 +80,18 @@ class RoundUI(bge.types.KX_PythonComponent):
             center_mouse()
         else:
             self.player.suspendPhysics()
+        reticle = self.scene.objects.get('Reticle_UI')
+        if reticle is not None:
+            reticle.setVisible(playing, True)
         bge.render.showMouse(not playing)
         self.displayed_phase = phase
 
     def activate(self, action):
+        if action == 'crosshair' and self.object[PHASE] == TITLE:
+            self.object['round_mode'] = 'crosshair'
+            action = 'start'
         if action == "start":
-            if self.object[PHASE] != TITLE:
+            if self.object[PHASE] != TITLE or self.object.get('round_mode') is None:
                 return
             self.object[PHASE] = INTRO
             self.intro_error = None
@@ -258,4 +267,10 @@ class RoundUI(bge.types.KX_PythonComponent):
             if action == hovered:
                 color = tuple(channel + 0.12 for channel in color[:3]) + (1,)
             self.rectangle(rect, color)
-            self.label(action, x + width / 2, y + height / 2, 37)
+            if action == 'crosshair':
+                import blf
+                if not hasattr(self, 'mode_font'):
+                    self.mode_font = blf.load(bge.logic.expandPath(self.object['escape_font']))
+                self.text('純準心模式開始', x + 35, y + 40, 28, self.mode_font)
+            else:
+                self.label(action, x + width / 2, y + height / 2, 37)

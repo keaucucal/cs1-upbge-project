@@ -24,12 +24,12 @@ def reset(scene):
 def apply_view(scene, previous):
     view = get_round().view()
     if previous is None or previous.scene != view.scene:
-        player = scene.objects['球體']
+        player = scene.objects['player']
         player.worldPosition = scene.objects[view.spawn].worldPosition
         player.worldLinearVelocity = (0, 0, 0)
         player.worldAngularVelocity = (0, 0, 0)
         player.worldOrientation = scene.objects[view.spawn].worldOrientation
-        camera = scene.objects['REAL_Camera_Courtyard']
+        camera = scene.objects['player_camera_firstperson']
         camera.localOrientation = Euler((1.57, 0, 3.14159265359)).to_matrix()
     for obj in scene.objects:
         if obj.get('escape_usb_inserted'):
@@ -93,7 +93,7 @@ def draw_hud(ui):
     names = {'key': '鑰匙', 'crowbar': '撬棍', 'usb': 'USB'}
     lines = [(view.objective, 30, 30),
              ('持有：' + ('、'.join(names[x] for x in view.inventory) or '無'), 30, 65),
-             (view.message, 30, 100), (_prompt, 470, 600), ('M 回主選單', 1080, 30)]
+             (view.message, 30, 100), (_prompt, 470, 600), ('M 回主選單', 1080, 30), ('純準心模式', 1080, 65)]
     ui.rectangle((16, 8, 735, 111), (.01, .02, .025, .78))
     if _prompt:
         ui.rectangle((440, 560, 800, 65), (.01, .02, .025, .80))
@@ -101,4 +101,4 @@ def draw_hud(ui):
         if not text:
             continue
         ui.text(text, x, y, 22, font=_font)
-    ui.rectangle((637, 357, 6, 6), (.9, .9, .8, .9))
+    # The source scene owns the hollow-circle Reticle_UI.

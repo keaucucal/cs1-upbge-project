@@ -1,3 +1,7 @@
+## 新整合入口（#8／#9）
+
+以 `鬼_動補_1119.blend` 為來源，使用 `game_ui/build_ghost_scene.py` 另存新副本。建置、診斷與目前驗收界線見 [#9 入口驗證](docs/validation/ticket-9-entry.md)。選單明確選擇「純準心模式開始」，保留開場、WASD／滑鼠／跳躍與空心圓直視結凍，`M` 回選單；此切片的捕獲與攝影機仍待後續票。下方舊逃脫分支建置說明只供歷史查閱。
+
 # 台達館恐怖逃脫遊戲整合
 
 本分支依 [整合規格 #8](docs/ghost-escape-integration-spec.md) 接合既有任務流程與組員鬼系統，尚未宣稱整合或正式 Windows 驗收完成。
