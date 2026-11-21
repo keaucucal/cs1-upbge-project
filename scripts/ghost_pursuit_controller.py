@@ -551,13 +551,14 @@ def check_hollow_circle_direct_gaze(camera, player, ghost, center_hit_obj, max_d
     return False
 
 
-def stop_ghost_horizontal_motion(ghost, cont, steering):
+def stop_ghost_horizontal_motion(ghost, cont, steering, reset_navigation=True):
     """立即停止鬼的水平移動與 Steering 致動器（用於結凍、捕獲或副空間暫停）。"""
     if steering is not None:
         cont.deactivate(steering)
-    ghost["_stuck_timer"] = 0.0
-    ghost["_stuck_anchor"] = None
-    ghost["_escape_timer"] = 0.0
+    if reset_navigation:
+        ghost["_stuck_timer"] = 0.0
+        ghost["_stuck_anchor"] = None
+        ghost["_escape_timer"] = 0.0
     try:
         vel = ghost.worldLinearVelocity
         ghost.worldLinearVelocity = Vector((0.0, 0.0, vel.z))
@@ -1228,14 +1229,20 @@ def update_integrated(cont, scene, ghost, player, camera, navmesh, steering):
     dt = max(1.0 / 240.0, min(0.05, 1.0 / fps if fps > 1.0 else 1.0 / 60.0))
     if round_ui.is_playing(scene):
         escape_runtime.check_capture(scene)
-    if not round_ui.is_playing(scene):
+    if not escape_runtime.ghost_activity_allowed(scene):
         ghost['state'] = 'PAUSED'
-        stop_ghost_horizontal_motion(ghost, cont, steering)
+        stop_ghost_horizontal_motion(ghost, cont, steering, reset_navigation=False)
+        if not ghost.get('_round_physics_paused', False):
+            ghost.suspendPhysics()
+            ghost['_round_physics_paused'] = True
         update_ghost_walk_animation(ghost, scene, False, dt)
         if scene.objects[round_ui.UI_NAME].get(round_ui.PHASE) == round_ui.CAPTURE:
             ghost['state'] = 'CAPTURED'
             update_capture_sequence(ghost, player, camera, dt, lock_controls=False)
         return
+    if ghost.get('_round_physics_paused', False):
+        ghost.restorePhysics()
+        ghost['_round_physics_paused'] = False
     update_reticle_circle_aspect(camera, scene)
     set_reticle_color(scene, RETICLE_COLOR_OPEN)
     center_hit, _, _ = cast_reticle_ray(camera, player)

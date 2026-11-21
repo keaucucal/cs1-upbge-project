@@ -285,6 +285,40 @@ class OpeningRound(unittest.TestCase):
         self.assertFalse(escape_runtime.get_round().view().exit_unlocked)
         self.assertNotIn('_stair_path_index', self.ghost)
 
+    def test_office_remains_safe_and_every_return_protects_for_two_seconds(self):
+        import escape_runtime
+        self.play_without_intro()
+        for marker in ('office_inside', 'office_door_outside'):
+            self.scene.objects[marker] = GameObject()
+        escape_runtime.interact(self.scene, 'office_door')
+        self.ghost.worldPosition = Vector((.5, 0, 0))
+        self.clock = 8
+        view = escape_runtime.interact(self.scene, 'crowbar')
+        self.assertEqual(view.inventory, ('crowbar',))
+        view = escape_runtime.interact(self.scene, 'key')
+        self.assertEqual(view.inventory, ('key', 'crowbar'))
+        self.assertIsNone(view.outcome)
+        escape_runtime.interact(self.scene, 'room_return')
+        self.clock = 9.999
+        view = escape_runtime.interact(self.scene, 'exit')
+        self.assertIsNone(view.outcome)
+        self.assertFalse(self.player.suspended)
+        # Re-enter during protection, retain both items, and earn a new interval.
+        escape_runtime.interact(self.scene, 'office_door')
+        self.clock = 10
+        escape_runtime.interact(self.scene, 'room_return')
+        self.clock = 11.999
+        self.assertIsNone(escape_runtime.interact(self.scene, 'exit').outcome)
+        self.clock = 12
+        self.assertEqual(escape_runtime.interact(self.scene, 'exit').outcome, 'failure')
+        self.clock = 13
+        self.ui.update()
+        self.ui.activate('retry')
+        self.assertEqual(escape_runtime.get_round().view().inventory, ())
+        # A new round has no leftover protection after the ghost approaches.
+        self.ghost.worldPosition = Vector((.5, 0, 0))
+        self.assertEqual(escape_runtime.interact(self.scene, 'office_door').outcome, 'failure')
+
     def test_missing_movie_is_visible_error_and_never_silently_starts_play(self):
         self.file_exists.stop()
         self.bge.logic.expandPath = lambda p: '/missing/opening.mp4'
