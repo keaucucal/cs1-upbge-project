@@ -174,6 +174,21 @@ class OpeningRound(unittest.TestCase):
         self.assertIn('2 seconds', self.owner['camera_error'])
         self.assertAlmostEqual(escape_runtime.grace_remaining(self.scene), 2)
 
+    def test_camera_expiring_during_ui_sync_does_not_activate_result_buttons(self):
+        ticks = []
+        self.bge.logic.getRealTime = lambda: ticks.pop(0) if ticks else self.clock
+        sockets, _ = self.camera_boundary()
+        self.tracking_frame(sockets[0])
+        self.ui.update()
+        self.ui.movie.close(); self.ui.movie = None
+        self.ui.enter_play(); self.ui.sync_phase()
+        self.clock = 2.001
+        ticks.extend((2, 2.001))
+        self.keys['enter'].activated = True
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'camera_fault')
+        self.assertTrue(self.player.suspended)
+
     def test_expired_camera_blocks_capture_before_ui_update(self):
         import escape_runtime
         sockets, _ = self.camera_boundary()

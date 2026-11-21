@@ -254,9 +254,10 @@ class RoundUI(bge.types.KX_PythonComponent):
                 self.object[PHASE] = FAILURE
             self.sync_phase()
             return
-        phase_changed = self.object[PHASE] != self.displayed_phase
+        phase_before_sync = self.object[PHASE]
+        phase_changed = phase_before_sync != self.displayed_phase
         self.sync_phase()
-        if phase_changed:
+        if phase_changed or self.object[PHASE] != phase_before_sync:
             return
         phase = self.object[PHASE]
         keys = bge.logic.keyboard.inputs
