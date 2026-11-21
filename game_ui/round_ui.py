@@ -33,6 +33,11 @@ BUTTONS = {
 
 def is_playing(scene):
     owner = scene.objects[UI_NAME]
+    if owner.get(PHASE) == PLAYING and owner.get('round_mode') == 'camera':
+        # Engine callbacks may ask before this frame's UI update.
+        for component in getattr(owner, 'components', ()):
+            if hasattr(component, 'camera') and hasattr(component, 'poll_camera'):
+                component.poll_camera()
     return (owner.get(PHASE) == PLAYING and
             (owner.get('round_mode') != 'camera' or
              (owner.get('camera_ready', False) and not owner.get('camera_error', ''))))
@@ -118,6 +123,7 @@ class RoundUI(bge.types.KX_PythonComponent):
                     self.resume_phase = self.object[PHASE]
                     self.pause_time = bge.logic.getRealTime()
                 self.object[PHASE] = CAMERA_FAULT
+                self.player.suspendPhysics()
                 escape_runtime.set_gameplay_paused(self.scene, True)
 
     def require_tracking_frame(self):
@@ -137,11 +143,11 @@ class RoundUI(bge.types.KX_PythonComponent):
             self.poll_camera()
 
     def sync_phase(self):
+        playing = is_playing(self.scene)
         phase = self.object[PHASE]
         if phase == self.displayed_phase:
             return
 
-        playing = is_playing(self.scene)
         self.scene.active_camera = self.scene.objects[
             TITLE_CAMERA if phase == TITLE else ("Delta Intro Camera" if phase == INTRO else GAME_CAMERA)
         ]

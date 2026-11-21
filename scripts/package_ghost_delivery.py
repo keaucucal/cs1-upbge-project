@@ -40,7 +40,7 @@ def package(scene, output):
         'scripts/models/face_landmarker.task', 'scripts/install_eye_tracker.cmd',
         'scripts/camera_preflight.py', 'scripts/package_ghost_delivery.py',
         'scripts/audit_ghost_delivery.py', 'README-WINDOWS.md',
-        'docs/validation/windows-manual-checklist.md',
+        'docs/validation/windows-manual-checklist.md', 'docs/validation/ghost-code-review.md',
     ]
     files += [str(p.relative_to(ROOT)) for p in sorted((ROOT / 'docs/validation').glob('ticket-*.md'))
               if int(p.name.split('-')[1]) >= 9]

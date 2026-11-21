@@ -149,6 +149,51 @@ class OpeningRound(unittest.TestCase):
             'status': 'ready', 'frame': True, 'barrier': camera.barrier,
             'eyes_open': opened, 'face_detected': opened}).encode())
 
+    def test_room_return_retains_established_camera_two_second_deadline(self):
+        import escape_runtime
+        sockets, _ = self.camera_boundary()
+        self.tracking_frame(sockets[0])
+        self.ui.update()
+        self.ui.movie.close(); self.ui.movie = None
+        self.ui.enter_play(); self.ui.sync_phase()
+        for marker in ('office_inside', 'office_door_outside'):
+            self.scene.objects[marker] = GameObject()
+        escape_runtime.interact(self.scene, 'office_door')
+        self.clock = .5
+        self.tracking_frame(sockets[0], 2, opened=False)
+        self.ui.update()
+        self.clock = .75
+        escape_runtime.interact(self.scene, 'room_return')
+        self.assertEqual(self.owner['round_phase'], 'camera_wait')
+        self.clock = 2.5
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'camera_wait')
+        self.clock = 2.501
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'camera_fault')
+        self.assertIn('2 seconds', self.owner['camera_error'])
+        self.assertAlmostEqual(escape_runtime.grace_remaining(self.scene), 2)
+
+    def test_expired_camera_blocks_capture_before_ui_update(self):
+        import escape_runtime
+        sockets, _ = self.camera_boundary()
+        self.tracking_frame(sockets[0])
+        self.ui.update()
+        self.ui.movie.close(); self.ui.movie = None
+        self.ui.enter_play(); self.ui.sync_phase()
+        self.clock = 2
+        self.assertTrue(self.ui_module.is_playing(self.scene))
+        self.clock = 2.001
+        self.ghost.worldPosition = Vector((.5, 0, 0))
+        # A ghost/control callback can run before the UI component this frame.
+        self.assertFalse(escape_runtime.check_capture(self.scene))
+        self.assertIsNone(escape_runtime.get_round().view().outcome)
+        self.assertEqual(self.owner['round_phase'], 'camera_fault')
+        self.assertTrue(self.player.suspended)
+        self.assertFalse(self.ui_module.is_playing(self.scene))
+        before = escape_runtime.get_round().view()
+        self.assertEqual(escape_runtime.interact(self.scene, 'office_door'), before)
+
     def test_repeated_reconnect_failure_does_not_consume_capture_presentation(self):
         sockets, processes = self.camera_boundary(3)
         self.tracking_frame(sockets[0])

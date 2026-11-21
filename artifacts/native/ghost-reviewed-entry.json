@@ -1,0 +1,62 @@
+[
+  {
+    "check": "title_pauses_ghost_and_requires_mode"
+  },
+  {
+    "check": "intro_to_playing",
+    "skipped": true,
+    "seconds": 0.9473441659999999
+  },
+  {
+    "check": "gaze_fixture_chest_ray",
+    "center_hit": "Ghost_Upper_Hitbox",
+    "player": [
+      37.965999603271484,
+      -15.954999923706055,
+      3.9717636108398438
+    ],
+    "ghost": [
+      37.92562484741211,
+      -20.38593292236328,
+      3.9117636680603027
+    ],
+    "camera": [
+      37.965999603271484,
+      -15.954999923706055,
+      4.541763782501221
+    ]
+  },
+  {
+    "check": "direct_gaze_freezes_ghost",
+    "position": [
+      37.92562484741211,
+      -20.38593292236328,
+      3.9117636680603027
+    ]
+  },
+  {
+    "check": "gaze_fixture_head_ray",
+    "center_hit": "Ghost_Upper_Hitbox",
+    "upper_hitbox": [
+      37.92562484741211,
+      -20.38593292236328,
+      4.931763648986816
+    ],
+    "ghost": [
+      37.92562484741211,
+      -20.38593292236328,
+      3.9117636680603027
+    ]
+  },
+  {
+    "check": "lost_gaze_resumes_pursuit",
+    "moved": 3.4465677349200585
+  },
+  {
+    "check": "connected_cross_floor_navmesh",
+    "points": 16
+  },
+  {
+    "check": "done"
+  }
+]
