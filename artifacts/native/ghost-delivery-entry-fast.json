@@ -1,0 +1,29 @@
+[
+  {
+    "check": "title_pauses_ghost_and_requires_mode"
+  },
+  {
+    "check": "intro_to_playing",
+    "skipped": true,
+    "seconds": 0.9461612920000001
+  },
+  {
+    "check": "direct_gaze_freezes_ghost",
+    "position": [
+      37.92921829223633,
+      -20.39606475830078,
+      3.9117636680603027
+    ]
+  },
+  {
+    "check": "lost_gaze_resumes_pursuit",
+    "moved": 2.7908848170599305
+  },
+  {
+    "check": "connected_cross_floor_navmesh",
+    "points": 16
+  },
+  {
+    "check": "done"
+  }
+]
