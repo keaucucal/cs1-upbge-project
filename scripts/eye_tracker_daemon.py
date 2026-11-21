@@ -28,6 +28,37 @@ os.environ.setdefault("GLOG_minloglevel", "2")
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
 
 
+class EyeState:
+    """Interpret real camera samples with continuous closed-eye/no-face durations."""
+    def __init__(self, threshold=.45, close_debounce=.10, no_face_grace=.50):
+        self.threshold = threshold
+        self.close_debounce = close_debounce
+        self.no_face_grace = no_face_grace
+        self.closed_since = None
+        self.no_face_since = None
+        self.eyes_open = True
+
+    def sample(self, now, face_detected, left=0., right=0., threshold=None):
+        threshold = self.threshold if threshold is None else threshold
+        if face_detected:
+            self.no_face_since = None
+            if left >= threshold and right >= threshold:
+                if self.closed_since is None:
+                    self.closed_since = now
+                if now - self.closed_since >= self.close_debounce:
+                    self.eyes_open = False
+            else:
+                self.closed_since = None
+                self.eyes_open = True
+        else:
+            self.closed_since = None
+            if self.no_face_since is None:
+                self.no_face_since = now
+            if now - self.no_face_since >= self.no_face_grace:
+                self.eyes_open = False
+        return self.eyes_open
+
+
 def _is_parent_alive(parent_pid):
     """檢查啟動此 Sidecar 的 UPBGE 父行程是否仍在運作 (Windows 專用快速系統呼叫)。"""
     if not parent_pid or parent_pid <= 0:
@@ -106,6 +137,7 @@ def _draw_preview_frame(cv2, frame, face_detected, eyes_open, blink_l, blink_r, 
 
 def main():
     parser = argparse.ArgumentParser(description="Delta Building Horror Game - Webcam Eye Tracker Daemon")
+    parser.add_argument("--session", default="", help="Round connection identity; empty keeps legacy protocol")
     parser.add_argument("--status-port", type=int, default=39511)
     parser.add_argument("--cmd-port", type=int, default=39512)
     parser.add_argument("--parent-pid", type=int, default=0)
@@ -129,6 +161,13 @@ def main():
         rx_sock.bind(("127.0.0.1", args.cmd_port))
         rx_sock.setblocking(False)
     except OSError:
+        if args.session:
+            tx_sock.sendto(json.dumps({'session': args.session, 'seq': 1,
+                'status': 'no_camera', 'reason': 'Camera command port already in use'}).encode(),
+                ('127.0.0.1', args.status_port))
+            tx_sock.close()
+            rx_sock.close()
+            return
         # 若已有舊行程佔用 cmd_port，先試著送 quit 讓舊行程退出後重綁
         try:
             tx_sock.sendto(b'{"cmd":"quit"}', ("127.0.0.1", args.cmd_port))
@@ -138,7 +177,13 @@ def main():
         except OSError:
             pass
 
+    sequence = 0
+    barrier = ""
+
     def send_status(payload):
+        nonlocal sequence
+        sequence += 1
+        payload.update(session=args.session, seq=sequence, barrier=barrier)
         try:
             tx_sock.sendto(json.dumps(payload).encode("utf-8"), ("127.0.0.1", args.status_port))
         except OSError:
@@ -148,10 +193,14 @@ def main():
         import cv2
     except Exception as e:
         send_status({"status": "no_camera", "reason": f"cv2_import_error:{e}", "eyes_open": True, "ts": time.time()})
+        tx_sock.close()
+        rx_sock.close()
         return
 
     if not os.path.exists(model_path):
         send_status({"status": "no_camera", "reason": "missing_model", "eyes_open": True, "ts": time.time()})
+        tx_sock.close()
+        rx_sock.close()
         return
 
     # 先嘗試開啟攝影機 (~0.3s)：若無攝影機可立刻回報降級，免浪費時間載入 MediaPipe！
@@ -160,6 +209,8 @@ def main():
         for _ in range(3):
             send_status({"status": "no_camera", "reason": "camera_unavailable", "eyes_open": True, "ts": time.time()})
             time.sleep(0.05)
+        tx_sock.close()
+        rx_sock.close()
         return
 
     try:
@@ -169,6 +220,8 @@ def main():
     except Exception as e:
         cap.release()
         send_status({"status": "no_camera", "reason": f"mp_import_error:{e}", "eyes_open": True, "ts": time.time()})
+        tx_sock.close()
+        rx_sock.close()
         return
 
     detector = None
@@ -192,8 +245,7 @@ def main():
 
         threshold = max(0.15, min(0.85, float(args.threshold)))
         eyes_open = True
-        closed_since = None
-        no_face_since = None
+        eye_state = EyeState(threshold, args.close_debounce, args.no_face_grace)
         last_blink_l = 0.0
         last_blink_r = 0.0
         face_detected = False
@@ -207,6 +259,7 @@ def main():
         # 立即發送一次 ready 封包解除 UPBGE 暖機等待
         send_status({
             "status": "ready",
+            "frame": False,
             "face_detected": False,
             "eyes_open": True,
             "blink_l": 0.0,
@@ -232,10 +285,13 @@ def main():
                     msg = json.loads(raw.decode("utf-8"))
                 except Exception:
                     continue
+                if not isinstance(msg, dict) or msg.get("session", "") != args.session:
+                    continue
                 cmd = msg.get("cmd")
                 if cmd == "ping":
                     last_ping_time = now_mono
                     received_first_ping = True
+                    barrier = str(msg.get("barrier", ""))
                 elif cmd == "quit":
                     quit_requested = True
                     break
@@ -280,7 +336,6 @@ def main():
             res = detector.detect_for_video(mp_img, ts_ms)
             if res.face_blendshapes and len(res.face_blendshapes) > 0:
                 face_detected = True
-                no_face_since = None
                 bl = 0.0
                 br = 0.0
                 for cat in res.face_blendshapes[0]:
@@ -290,27 +345,13 @@ def main():
                         br = float(cat.score)
                 last_blink_l, last_blink_r = bl, br
 
-                # Q5=A: 雙眼同時閉合達門檻才算閉眼；Q2=A: 持續 >= 0.10s 即解除結凍
-                raw_closed = (bl >= threshold) and (br >= threshold)
-                if raw_closed:
-                    if closed_since is None:
-                        closed_since = now_mono
-                    if (now_mono - closed_since) >= args.close_debounce:
-                        eyes_open = False
-                else:
-                    closed_since = None
-                    eyes_open = True
             else:
                 face_detected = False
-                closed_since = None
-                if no_face_since is None:
-                    no_face_since = now_mono
-                # Q3: 抓不到臉寬限 0.50s 後判定未睜眼 (防遮鏡頭作弊兼防短暫歪頭誤殺)
-                if (now_mono - no_face_since) >= args.no_face_grace:
-                    eyes_open = False
+            eyes_open = eye_state.sample(now_mono, face_detected, last_blink_l, last_blink_r, threshold)
 
             send_status({
                 "status": "ready",
+                "frame": True,
                 "face_detected": face_detected,
                 "eyes_open": eyes_open,
                 "blink_l": round(last_blink_l, 3),

@@ -37,7 +37,7 @@ def build(output):
     image.name = 'Delta UI Labels'
     image.use_fake_user = True
     image.pack()
-    files = [ROOT / 'game_ui' / n for n in ('round_ui.py', 'escape_flow.py', 'escape_runtime.py', 'intro.py')]
+    files = [ROOT / 'game_ui' / n for n in ('round_ui.py', 'escape_flow.py', 'escape_runtime.py', 'intro.py', 'round_camera.py')]
     files += [ROOT / 'scripts' / n for n in ('ghost_pursuit_controller.py', 'character_controller_basic.py',
                                             'character_controller_first_person_camera.py')]
     hashes = {}
@@ -55,7 +55,8 @@ def build(output):
     with bpy.context.temp_override(object=ui, active_object=ui):
         if bpy.ops.logic.python_component_register(component_name='round_ui.RoundUI') != {'FINISHED'}:
             raise RuntimeError('Could not register shared round UI')
-    for key, asset in [('intro_movie', 'assets/opening.mp4'), ('escape_font', 'assets/fonts/NotoSansTC.ttf')]:
+    for key, asset in [('intro_movie', 'assets/opening.mp4'), ('escape_font', 'assets/fonts/NotoSansTC.ttf'),
+                       ('eye_tracker_script', 'scripts/eye_tracker_daemon.py')]:
         build_escape.property_value(ui, key, '//' + os.path.relpath(ROOT / asset, output.parent))
     for text in bpy.data.texts:
         text.filepath = ''

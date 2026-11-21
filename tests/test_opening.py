@@ -109,8 +109,78 @@ class OpeningRound(unittest.TestCase):
         self.ui.start({'Development shortcuts': False})
 
     def tearDown(self):
+        self.ui.close_camera()
         self.file_exists.stop()
         self.modules.stop()
+
+    def test_camera_mode_warms_during_intro_and_waits_for_current_frame(self):
+        import round_camera
+        with patch.object(round_camera.subprocess, 'Popen', side_effect=OSError('camera unavailable in boundary test')):
+            self.ui.activate('camera')
+        self.assertEqual(self.owner['round_mode'], 'camera')
+        self.assertEqual(self.owner['round_phase'], 'intro')
+        self.clock = 43
+        self.audio.position = 43
+        self.ui.update()
+        self.assertNotEqual(self.owner['round_phase'], 'playing')
+        self.assertTrue(self.player.suspended)
+
+    def test_camera_frames_keep_device_through_results_retry_and_release_on_menu(self):
+        import json
+        import round_camera
+        class Socket:
+            def __init__(self): self.queue = []; self.closed = False
+            def bind(self, address): pass
+            def setblocking(self, value): pass
+            def sendto(self, data, address): return len(data)
+            def recvfrom(self, size):
+                if not self.queue: raise BlockingIOError()
+                return self.queue.pop(0), ('127.0.0.1', 39512)
+            def close(self): self.closed = True
+        class Process:
+            terminated = False
+            def poll(self): return None
+            def wait(self, timeout): self.terminated = True; return 0
+        rx, tx, process = Socket(), Socket(), Process()
+        with patch.object(round_camera.socket, 'socket', side_effect=[rx, tx]), patch.object(round_camera.subprocess, 'Popen', return_value=process):
+            self.ui.activate('camera')
+        camera = self.ui.camera
+        def frame(seq, barrier=None, opened=False):
+            rx.queue.append(json.dumps({'session':camera.session, 'seq':seq, 'status':'ready',
+                'frame':True, 'barrier':barrier or camera.barrier, 'eyes_open':opened}).encode())
+        rx.queue.extend([b'not-json', b'[]', json.dumps({'session':'old', 'seq':100, 'status':'ready', 'frame':True, 'barrier':camera.barrier, 'eyes_open':True}).encode(), json.dumps({'session':camera.session,'seq':0,'status':'ready','frame':False,'barrier':camera.barrier,'eyes_open':True}).encode()])
+        self.ui.update()
+        self.assertFalse(camera.ready)
+        frame(1)
+        self.clock = .1
+        self.ui.update()
+        self.assertFalse(self.ui_module.eyes_open(self.scene))
+        self.clock = 1
+        self.keys['space'].active = True
+        self.ui.update()
+        self.clock = 1.81
+        frame(2)
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'playing')
+        self.assertFalse(self.player.suspended)
+        self.assertFalse(process.terminated)
+        self.ui_module.finish_round(self.scene, 'failure')
+        old_barrier = camera.barrier
+        self.ui.activate('retry')
+        self.assertEqual(self.owner['round_phase'], 'camera_wait')
+        self.assertTrue(self.player.suspended)
+        frame(3, old_barrier, True)
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'camera_wait')
+        frame(4, opened=False)
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'playing')
+        self.assertFalse(self.ui_module.eyes_open(self.scene))
+        self.assertFalse(process.terminated)
+        self.ui.activate('menu')
+        self.assertTrue(process.terminated)
+        self.assertTrue(rx.closed and tx.closed)
+        self.assertEqual(self.owner['round_phase'], 'title')
 
     def test_start_requires_explicit_mode_choice(self):
         self.ui.activate('start')
