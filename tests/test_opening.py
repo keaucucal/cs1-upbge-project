@@ -67,8 +67,8 @@ class OpeningRound(unittest.TestCase):
         self.clock = 0
         self.player = Player()
         self.owner = {}
-        self.scene = types.SimpleNamespace(objects=Objects({'球體': self.player,
-            'Delta Round UI': self.owner, 'REAL_Camera_Courtyard': GameObject(),
+        self.scene = types.SimpleNamespace(objects=Objects({'player': self.player,
+            'Delta Round UI': self.owner, 'player_camera_firstperson': GameObject(),
             'REAL_Camera_Exterior': GameObject(), 'Delta Intro Surface': GameObject(),
             'Delta Intro Camera': GameObject(),
             'delta_start': GameObject()}),
@@ -106,8 +106,16 @@ class OpeningRound(unittest.TestCase):
         self.file_exists.stop()
         self.modules.stop()
 
-    def test_start_plays_intro_then_completes_once_and_restores_movement(self):
+    def test_start_requires_explicit_mode_choice(self):
         self.ui.activate('start')
+        self.assertEqual(self.owner['round_phase'], 'title')
+        self.assertTrue(self.player.suspended)
+        self.ui.activate('crosshair')
+        self.assertEqual(self.owner['round_phase'], 'intro')
+        self.assertEqual(self.owner['round_mode'], 'crosshair')
+
+    def test_start_plays_intro_then_completes_once_and_restores_movement(self):
+        self.ui.activate('crosshair')
         self.assertEqual(self.owner['round_phase'], 'intro')
         self.assertTrue(self.player.suspended)
         self.clock = 43
@@ -120,7 +128,7 @@ class OpeningRound(unittest.TestCase):
         self.assertEqual(self.owner['round_phase'], 'playing')
 
     def test_space_requires_continuous_hold_and_then_restores_controls(self):
-        self.ui.activate('start')
+        self.ui.activate('crosshair')
         self.keys['space'].active = True
         self.ui.update()
         self.clock = 0.5
@@ -147,7 +155,7 @@ class OpeningRound(unittest.TestCase):
         self.assertFalse(self.player.suspended)
         self.ui.start({'Development shortcuts': False})
         self.assertEqual(self.owner['round_phase'], 'title')
-        self.ui.activate('start')
+        self.ui.activate('crosshair')
         self.assertEqual(self.owner['round_phase'], 'intro')
 
     def play_without_intro(self):
@@ -175,7 +183,7 @@ class OpeningRound(unittest.TestCase):
         self.assertEqual(escape_runtime.get_round().view().inventory, ())
         self.assertFalse(escape_runtime.get_round().view().power_on)
         self.assertEqual(self.owner['round_phase'], 'title')
-        self.ui.activate('start')
+        self.ui.activate('crosshair')
         self.assertEqual(self.owner['round_phase'], 'intro')
 
     def test_escape_success_menu_restart_resets_every_completed_task(self):
@@ -193,7 +201,7 @@ class OpeningRound(unittest.TestCase):
         self.assertEqual((view.inventory, view.usb, view.power_on, view.power_unlocked,
                           view.lab_open, view.exit_unlocked, view.outcome),
                          ((), 'absent', False, False, False, False, None))
-        self.ui.activate('start')
+        self.ui.activate('crosshair')
         self.assertEqual(self.owner['round_phase'], 'intro')
 
     def test_failure_retry_resets_every_task_and_skips_opening(self):
@@ -215,7 +223,7 @@ class OpeningRound(unittest.TestCase):
     def test_missing_movie_is_visible_error_and_never_silently_starts_play(self):
         self.file_exists.stop()
         self.bge.logic.expandPath = lambda p: '/missing/opening.mp4'
-        self.ui.activate('start')
+        self.ui.activate('crosshair')
         self.assertIn('Opening movie missing', self.ui.intro_error)
         self.clock = 100
         self.ui.update()

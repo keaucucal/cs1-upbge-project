@@ -1219,6 +1219,30 @@ def update_reticle_circle_aspect(camera, scene):
         pass
 
 
+def update_integrated(cont, scene, ghost, player, camera, navmesh, steering):
+    """Run the preserved navigation/animation inside the shared round lifecycle."""
+    import round_ui
+    fps = bge.logic.getAverageFrameRate()
+    dt = max(1.0 / 240.0, min(0.05, 1.0 / fps if fps > 1.0 else 1.0 / 60.0))
+    if not round_ui.is_playing(scene):
+        ghost['state'] = 'PAUSED'
+        stop_ghost_horizontal_motion(ghost, cont, steering)
+        update_ghost_walk_animation(ghost, scene, False, dt)
+        return
+    update_reticle_circle_aspect(camera, scene)
+    set_reticle_color(scene, RETICLE_COLOR_OPEN)
+    center_hit, _, _ = cast_reticle_ray(camera, player)
+    direct = check_hollow_circle_direct_gaze(camera, player, ghost, center_hit)
+    ghost['is_direct_gaze'] = direct
+    if direct:
+        ghost['state'] = 'FROZEN'
+        stop_ghost_horizontal_motion(ghost, cont, steering)
+    else:
+        ghost['state'] = 'PURSUIT'
+        move_ghost_along_navmesh(ghost, player, navmesh, cont, steering, dt)
+    update_ghost_walk_animation(ghost, scene, not direct, dt)
+
+
 def update(cont):
     """
     掛載於 `Ghost` 的 Python Module Controller 入口 (`ghost_pursuit_controller.update`)。
@@ -1233,6 +1257,10 @@ def update(cont):
     navmesh = scene.objects.get("Navmesh")
 
     if player is None or camera is None:
+        return
+
+    if 'Delta Round UI' in scene.objects:
+        update_integrated(cont, scene, ghost, player, camera, navmesh, steering)
         return
 
     update_reticle_circle_aspect(camera, scene)
