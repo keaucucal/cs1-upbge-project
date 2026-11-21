@@ -1,0 +1,27 @@
+[
+  {
+    "check": "standing_near_entry_does_not_teleport"
+  },
+  {
+    "check": "office_stops_ghost_and_animation_without_stopping_player",
+    "player_z": 0.7099999785423279
+  },
+  {
+    "check": "first_return_preserves_items_and_ghost_with_safe_floor_height",
+    "player_z": 3.9717636108398438
+  },
+  {
+    "check": "repeated_return_gets_full_two_second_protection_then_capture",
+    "elapsed": 2.011063084
+  },
+  {
+    "check": "retry_resets_inventory_room_pickups_and_protection"
+  },
+  {
+    "check": "protection_ends_and_navigation_animation_resume",
+    "moved": 0.716576038417052
+  },
+  {
+    "check": "done"
+  }
+]

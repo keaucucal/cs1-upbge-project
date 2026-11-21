@@ -60,6 +60,9 @@ class CaptureDiagnostic(bge.types.KX_PythonComponent):
                 escape_runtime.interact(scene, target)
             view = escape_runtime.get_round().view()
             assert view.exit_unlocked and view.usb == 'inserted', view
+            # Returning from a safe room now grants protection before capture resumes.
+            self.stage, self.started = 'capture_setup', now
+        elif self.stage == 'capture_setup' and escape_runtime.grace_remaining(scene) <= 0:
             player.worldPosition = Vector((43, -33, 3.98))
             ghost.worldPosition = Vector((43.5, -33, 3.98))
             ghost['state'] = 'FROZEN'

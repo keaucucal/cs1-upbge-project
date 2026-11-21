@@ -33,6 +33,10 @@ def build(output):
     build_escape.build(ROOT / '3d建模')
     # Keep the teammate's player dimensions, pose, collision and stair geometry.
     scene.objects['delta_start'].matrix_world = original_spawn
+    # The teammate player is 1.42m tall; old return centers penetrated the floor.
+    for room in ('office', 'power', 'lab'):
+        scene.objects[room + '_door_outside'].location.z = 3.99
+        scene.objects[room + '_inside'].location.z = .74
     image = bpy.data.images.load(str(ROOT / 'game_ui/labels.png'))
     image.name = 'Delta UI Labels'
     image.use_fake_user = True

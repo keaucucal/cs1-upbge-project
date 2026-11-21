@@ -9,6 +9,8 @@ _scene = None
 _prompt = ''
 _font = None
 _initial_world = None
+_grace_until = 0.0
+_pause_started = None
 
 
 def get_round():
@@ -18,7 +20,8 @@ def get_round():
 
 
 def reset(scene):
-    global _round, _scene, _prompt, _initial_world
+    global _round, _scene, _prompt, _initial_world, _grace_until, _pause_started
+    _grace_until, _pause_started = 0.0, None
     camera = scene.objects['player_camera_firstperson']
     ghost = scene.objects.get('Ghost')
     if _scene is not scene:
@@ -35,6 +38,7 @@ def reset(scene):
     for component in getattr(camera, 'components', ()):
         component.ui_was_playing = False
     if ghost is not None:
+        ghost.restorePhysics()
         ghost.worldPosition = _initial_world['ghost_position']
         if _initial_world['ghost_orientation'] is not None:
             ghost.worldOrientation = _initial_world['ghost_orientation']
@@ -54,9 +58,41 @@ def reset(scene):
         pass
 
 
+def grace_remaining(scene):
+    """Remaining active gameplay seconds of protection after a safe-room return."""
+    now = bge.logic.getRealTime() if _pause_started is None else _pause_started
+    return max(0.0, _grace_until - now)
+
+
+def set_gameplay_paused(scene, paused):
+    """Preserve the remaining protection while a device fault suspends play."""
+    global _grace_until, _pause_started
+    now = bge.logic.getRealTime()
+    if paused and _pause_started is None:
+        _pause_started = now
+    elif not paused and _pause_started is not None:
+        _grace_until += now - _pause_started
+        _pause_started = None
+
+
+def ghost_activity_allowed(scene):
+    import round_ui
+    return (round_ui.is_playing(scene) and get_round().view().scene == 'delta'
+            and _pause_started is None and grace_remaining(scene) <= 0.0)
+
+
 def apply_view(scene, previous):
+    global _grace_until
     view = get_round().view()
+    if previous is not None and previous.scene != 'delta' and view.scene == 'delta':
+        now = bge.logic.getRealTime() if _pause_started is None else _pause_started
+        _grace_until = now + 2.0
     if previous is None or previous.scene != view.scene:
+        ghost = scene.objects.get('Ghost')
+        if previous is not None and ghost is not None:
+            # Freeze the body before the physics step even if its controller ran first.
+            ghost.suspendPhysics()
+            ghost['_round_physics_paused'] = True
         player = scene.objects['player']
         player.worldPosition = scene.objects[view.spawn].worldPosition
         player.worldLinearVelocity = (0, 0, 0)
@@ -102,7 +138,7 @@ def interact(scene, identity):
 def check_capture(scene):
     """Check proximity and an unobstructed body-to-body ray before any E action."""
     import round_ui
-    if not round_ui.is_playing(scene) or get_round().view().scene != 'delta':
+    if not ghost_activity_allowed(scene):
         return False
     ghost = scene.objects.get('Ghost')
     if ghost is None:
