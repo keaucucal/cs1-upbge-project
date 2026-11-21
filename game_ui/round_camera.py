@@ -99,9 +99,9 @@ class Camera:
                 continue
         if not self.error and self.process.poll() is not None:
             self.error = 'Camera process stopped'
-        if not self.error and not self.ready and now - self.started > 10:
+        if not self.error and self.last_frame is None and now - self.started > 10:
             self.error = 'Camera warmup timed out (10 seconds)'
-        if not self.error and self.ready and now - self.last_frame > 2:
+        if not self.error and self.last_frame is not None and now - self.last_frame > 2:
             self.error = 'Camera connection lost (2 seconds)'
         if self.error:
             self.ready = False

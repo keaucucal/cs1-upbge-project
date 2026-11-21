@@ -52,7 +52,26 @@ class CameraDiagnostic(bge.types.KX_PythonComponent):
         elif self.stage == 'ready' and phase == 'playing':
             for component in player.components: component.move_speed = 0
             for component in camera.components: component.active = False
+            ui.camera.send('diagnostic_silence')
+            self.stage = 'gate_prepare'; self.started = now
+        elif self.stage == 'gate_prepare' and now - self.started > .3:
+            # Advance only the camera clock boundary: invoke capture before UI poll.
+            # The separate silence stage below also verifies the real-time timeout.
+            clock = ui.camera.clock
+            ui.camera.poll()
+            ghost.worldPosition = player.worldPosition + Vector((.5, 0, 0))
+            try:
+                ui.camera.clock = lambda: clock() + 2.001
+                assert not escape_runtime.check_capture(self.scene)
+                assert ui.object['round_phase'] == round_ui.CAMERA_FAULT
+                assert escape_runtime.get_round().view().outcome is None
+            finally:
+                ui.camera.clock = clock
+            self.record('expired_camera_blocks_capture_before_ui_callback')
             ghost.worldPosition = Vector((38.71, -28.58, 3.92))
+            ui.activate('reconnect')
+            self.stage = 'gate_reconnected'; self.started = now
+        elif self.stage == 'gate_reconnected' and phase == 'playing':
             escape_runtime.interact(self.scene, 'office_door')
             escape_runtime.interact(self.scene, 'key')
             ui.camera.send('diagnostic_closed')
@@ -107,6 +126,21 @@ class CameraDiagnostic(bge.types.KX_PythonComponent):
             assert '2 seconds' in ui.object['camera_error']
             assert now - self.started > 2
             self.record('missing_packets_fault_with_live_process')
+            ui.activate('reconnect')
+            self.process = ui.camera.process
+            self.stage = 'freshness_ready'; self.started = now
+        elif self.stage == 'freshness_ready' and phase == 'playing':
+            ui.camera.send('diagnostic_silence')
+            self.stage = 'freshness_prepare'; self.started = now
+        elif self.stage == 'freshness_prepare' and now - self.started > .3:
+            ui.require_tracking_frame()
+            assert ui.object['round_phase'] == round_ui.WAITING
+            self.stage = 'freshness_silent'; self.started = now
+        elif self.stage == 'freshness_silent' and phase == round_ui.CAMERA_FAULT:
+            assert self.process.poll() is None
+            assert '2 seconds' in ui.object['camera_error']
+            assert now - self.started < 3
+            self.record('freshness_wait_retains_runtime_two_second_deadline', wait_seconds=now-self.started)
             ui.activate('menu')
             assert self.process.poll() is not None
             assert ui.camera is None

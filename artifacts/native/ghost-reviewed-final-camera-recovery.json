@@ -1,0 +1,40 @@
+[
+  {
+    "check": "expired_camera_blocks_capture_before_ui_callback",
+    "simulation": true
+  },
+  {
+    "check": "room_keeps_process_return_requires_fresh_frame",
+    "simulation": true
+  },
+  {
+    "check": "fresh_closed_noface_frame_releases_return",
+    "simulation": true
+  },
+  {
+    "check": "fault_preserves_positions_progress_and_protection",
+    "simulation": true,
+    "remaining": 1.4447283340000001
+  },
+  {
+    "check": "reconnect_resumes_remaining_protection_without_reset",
+    "simulation": true
+  },
+  {
+    "check": "missing_packets_fault_with_live_process",
+    "simulation": true
+  },
+  {
+    "check": "freshness_wait_retains_runtime_two_second_deadline",
+    "simulation": true,
+    "wait_seconds": 1.6578175000000002
+  },
+  {
+    "check": "menu_releases_process_and_resets_round",
+    "simulation": true
+  },
+  {
+    "check": "done",
+    "simulation": true
+  }
+]

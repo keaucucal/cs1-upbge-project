@@ -13,6 +13,8 @@
 
 任務：系辦拿鑰匙、撬棍 → 配電室供電 → 實驗室拿 USB 並插電腦 → 返回指定出口。三個房間是安全區，離房有兩秒保護。攝影機模式直視加睜眼才結凍；靠近結凍鬼仍可被捕獲。重試完整重置且略過開場，回選單再開始會重播。
 
+審查後版本已修正攝影機失聯判定的更新順序與返回／重試的新影格等待期限。原始審查發現與修正證據見 `docs/validation/ghost-code-review.md`；本包的版本與雜湊以 `manifest.json` 為準。
+
 ## 交付一致性
 
 使用 Python 執行 `python scripts/package_ghost_delivery.py --verify .` 可核對交付清單中的全部檔案。`manifest.json` 記錄來源提交、引擎版本、檔案大小與 SHA-256；`artifacts/ghost-escape.json` 記錄主場景與嵌入程式雜湊。
