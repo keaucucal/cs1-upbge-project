@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import time
 import bge
 from mathutils import Vector
 from collections import OrderedDict
@@ -12,25 +13,33 @@ class ThirdPerson(bge.types.KX_PythonComponent):
     """
 
     args = OrderedDict([
-        ("Move Speed", 0.038),
+        ("Move Speed", 0.042),
         ("Turn Speed", 0.04),
     ])
 
     def start(self, args):
         self.move_speed = args["Move Speed"]
+        self.base_move_speed = args["Move Speed"]
         self.turn_speed = args["Turn Speed"]
+        self._last_time = time.monotonic()
 
     def update(self):
+        now = time.monotonic()
+        dt = max(1.0 / 120.0, min(0.10, now - self._last_time))
+        self._last_time = now
+
         character = bge.constraints.getCharacter(self.object)
         scene = bge.logic.getCurrentScene()
         if 'Delta Round UI' in scene.objects:
             import round_ui
             if not round_ui.is_playing(scene):
+                self.object['_player_moving'] = False
                 if character is not None:
                     character.walkDirection = Vector((0.0, 0.0, 0.0))
                 return
         # 捕獲停用或鏡頭暖機等待期間暫停玩家移動，確保公平開局
         if self.move_speed <= 0.0 or self.object.get("warmup_hold", False):
+            self.object['_player_moving'] = False
             if character is not None:
                 character.walkDirection = Vector((0.0, 0.0, 0.0))
             return
@@ -38,24 +47,28 @@ class ThirdPerson(bge.types.KX_PythonComponent):
         keyboard = bge.logic.keyboard
         inputs = keyboard.inputs
 
+        # 換算為與幀率無關的實際每秒公尺數 (Move Speed 0.042 對應 2.52 m/s)，避免低 FPS 時變慢走
+        step = (self.move_speed * 60.0) * dt
         move_x = 0.0
         move_y = 0.0
 
         # W：前進；S：後退
         if inputs[bge.events.WKEY].values[-1]:
-            move_y += self.move_speed
+            move_y += step
         if inputs[bge.events.SKEY].values[-1]:
-            move_y -= self.move_speed
+            move_y -= step
 
         # A：向左平移；D：向右平移
         if inputs[bge.events.AKEY].values[-1]:
-            move_x -= self.move_speed
+            move_x -= step
         if inputs[bge.events.DKEY].values[-1]:
-            move_x += self.move_speed
+            move_x += step
 
         local_vec = Vector((move_x, move_y, 0.0))
-        if local_vec.length > self.move_speed:
-            local_vec = local_vec.normalized() * self.move_speed
+        if local_vec.length > step:
+            local_vec = local_vec.normalized() * step
+        on_ground = True if character is None else bool(character.onGround)
+        self.object['_player_moving'] = bool(local_vec.length > 1e-4 and on_ground)
 
         if character is not None:
             world_vec = self.object.worldOrientation @ local_vec

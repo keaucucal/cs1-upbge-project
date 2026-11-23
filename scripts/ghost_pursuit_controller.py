@@ -23,11 +23,12 @@ import time
 import socket
 import atexit
 import subprocess
-from mathutils import Vector, Matrix
+from mathutils import Vector, Matrix, Euler
 
 
 # -------- 參數設定 --------
-GHOST_PURSUIT_SPEED = 2.42       # 鬼追擊速度 (m/s)，略快於調降後的玩家直走速度 (0.038*60 = 2.28 m/s)
+GHOST_PURSUIT_SPEED = 2.772      # 備援鬼追擊速度 (m/s)，實際執行時動態維持玩家速度的 1.1 倍
+GHOST_SPEED_MULTIPLIER = 1.1     # 鬼速永遠鎖定為玩家速度的 1.1 倍
 CAPTURE_XY_DISTANCE = 0.92       # 鬼(半徑0.38m)與圓柱玩家(半徑0.30m)水平外緣接觸即判定捕獲
 CAPTURE_Z_DISTANCE = 1.65        # 垂直高度容許差 (避免一樓隔著樓板抓到地下一樓)
 RETICLE_RAY_DISTANCE = 120.0     # 準心直視與互動射線最大距離 (公尺)
@@ -41,7 +42,9 @@ STAIR_NODE_REACH_XY = 0.35       # 樓梯中心線節點到達半徑 (公尺)
 B1_CAR_CLEARANCE = 0.56          # 地下室廢車導航路徑點安全外推距離 (公尺)
 WALK_ACTION_NAME = "Ghost_Walk"  # 鬼的 32 幀無縫循環走路動畫名稱
 WALK_ACTION_LENGTH = 32.0        # 走路動畫循環長度 (Frame 1 ~ 33)
-WALK_ACTION_SPEED = 1.45         # 走路動畫原生播放速率 (KX_ACTION_MODE_LOOP)
+WALK_ACTION_BASE_FPS = 24.0      # 原始動畫影格率 (24 FPS)
+GHOST_STRIDE_CYCLE_METERS = 1.40 # 單次 32 幀左右步循環對應的實際邁步距離 (公尺)
+WALK_ACTION_SPEED = 2.65         # 預設動畫播放倍率，起播時依鬼追擊速度自動校準避免滑步
 
 # 鏡頭閉眼追蹤 Sidecar (ADR-0003) 參數設定
 ENABLE_WEBCAM_EYE_TRACKER = True
@@ -541,13 +544,43 @@ def check_hollow_circle_direct_gaze(camera, player, ghost, center_hit_obj, max_d
     right.normalize()
     up.normalize()
 
-    for ox, oy in _CONE_SAMPLE_OFFSETS:
+    last_idx = ghost.get("_last_gaze_idx", None)
+    if last_idx is not None and 0 <= last_idx < len(_CONE_SAMPLE_OFFSETS):
+        ox, oy = _CONE_SAMPLE_OFFSETS[last_idx]
         ray_dir = forward + right * ox + up * oy
         ray_dir.normalize()
         hit_obj, _, _ = _cast_single_ray_skip_self(camera, player, cam_pos, ray_dir, max_dist)
         if _is_ghost_hitbox(hit_obj, ghost):
             return True
 
+    parity = ghost.get("_gaze_parity", 0)
+    ghost["_gaze_parity"] = 1 - parity
+    was_direct = ghost.get("is_direct_gaze", False)
+
+    for idx in range(parity, len(_CONE_SAMPLE_OFFSETS), 2):
+        if idx == last_idx:
+            continue
+        ox, oy = _CONE_SAMPLE_OFFSETS[idx]
+        ray_dir = forward + right * ox + up * oy
+        ray_dir.normalize()
+        hit_obj, _, _ = _cast_single_ray_skip_self(camera, player, cam_pos, ray_dir, max_dist)
+        if _is_ghost_hitbox(hit_obj, ghost):
+            ghost["_last_gaze_idx"] = idx
+            return True
+
+    if was_direct:
+        for idx in range(1 - parity, len(_CONE_SAMPLE_OFFSETS), 2):
+            if idx == last_idx:
+                continue
+            ox, oy = _CONE_SAMPLE_OFFSETS[idx]
+            ray_dir = forward + right * ox + up * oy
+            ray_dir.normalize()
+            hit_obj, _, _ = _cast_single_ray_skip_self(camera, player, cam_pos, ray_dir, max_dist)
+            if _is_ghost_hitbox(hit_obj, ghost):
+                ghost["_last_gaze_idx"] = idx
+                return True
+
+    ghost["_last_gaze_idx"] = None
     return False
 
 
@@ -774,8 +807,18 @@ def _detour_segment_around_obstacles(gx, gy, tx, ty, wz, allow_stair_entrance=Fa
     return tx, ty
 
 
-def _select_next_navmesh_waypoint(g_pos, g_foot_z, goal_world, navmesh, allow_stair_entrance=False):
+def _select_next_navmesh_waypoint(g_pos, g_foot_z, goal_world, navmesh, allow_stair_entrance=False, ghost=None):
     """呼叫 UPBGE Detour `navmesh.findPath()` 取得同一樓層繞過牆壁、長椅、柱子與廢車的下一個路徑點。"""
+    if ghost is not None:
+        cached = ghost.get("_nav_wp_cache")
+        if cached is not None:
+            ticks_left, gx, gy, allow_st, wx, wy, wz = cached
+            if (ticks_left > 0 and allow_st == allow_stair_entrance
+                    and math.hypot(goal_world[0] - gx, goal_world[1] - gy) < 0.35
+                    and math.hypot(wx - g_pos.x, wy - g_pos.y) > WAYPOINT_REACH_XY):
+                ghost["_nav_wp_cache"] = (ticks_left - 1, gx, gy, allow_st, wx, wy, wz)
+                return Vector((wx, wy, wz))
+
     start_pt = Vector((g_pos.x, g_pos.y, g_foot_z + 0.15))
     goal_pt = Vector((goal_world[0], goal_world[1], goal_world[2] + 0.15))
     waypoints = None
@@ -802,6 +845,8 @@ def _select_next_navmesh_waypoint(g_pos, g_foot_z, goal_world, navmesh, allow_st
     dx_t, dy_t = _detour_segment_around_obstacles(
         g_pos.x, g_pos.y, chosen.x, chosen.y, g_foot_z, allow_stair_entrance
     )
+    if ghost is not None:
+        ghost["_nav_wp_cache"] = (4, goal_world[0], goal_world[1], allow_stair_entrance, dx_t, dy_t, chosen.z)
     return Vector((dx_t, dy_t, chosen.z))
 
 
@@ -824,24 +869,24 @@ def compute_pursuit_target(ghost, player, navmesh):
     if not g_in_stair and not p_in_stair and g_foot_z >= 2.95 and p_foot_z >= 2.95:
         if stair_idx is None or stair_idx == 0:
             ghost["_stair_idx"] = None
-            return _select_next_navmesh_waypoint(g_pos, g_foot_z, (p_pos.x, p_pos.y, p_foot_z), navmesh), False
+            return _select_next_navmesh_waypoint(g_pos, g_foot_z, (p_pos.x, p_pos.y, p_foot_z), navmesh, ghost=ghost), False
 
     if not g_in_stair and not p_in_stair and g_foot_z <= -1.65 and p_foot_z <= -1.65:
         if stair_idx is None or stair_idx == len(STAIR_NODES_1F_TO_B1) - 1:
             ghost["_stair_idx"] = None
-            return _select_next_navmesh_waypoint(g_pos, g_foot_z, (p_pos.x, p_pos.y, p_foot_z), navmesh), False
+            return _select_next_navmesh_waypoint(g_pos, g_foot_z, (p_pos.x, p_pos.y, p_foot_z), navmesh, ghost=ghost), False
 
     if stair_idx is None and not g_in_stair and g_foot_z >= 2.95:
         n0 = STAIR_NODES_1F_TO_B1[0]
         if math.hypot(g_pos.x - n0[0], g_pos.y - n0[1]) > 0.55:
-            return _select_next_navmesh_waypoint(g_pos, g_foot_z, n0, navmesh, allow_stair_entrance=True), False
+            return _select_next_navmesh_waypoint(g_pos, g_foot_z, n0, navmesh, allow_stair_entrance=True, ghost=ghost), False
         stair_idx = 0
         ghost["_stair_idx"] = 0
 
     if stair_idx is None and not g_in_stair and g_foot_z <= -1.65:
         n_last = STAIR_NODES_1F_TO_B1[-1]
         if math.hypot(g_pos.x - n_last[0], g_pos.y - n_last[1]) > 0.65:
-            return _select_next_navmesh_waypoint(g_pos, g_foot_z, n_last, navmesh), False
+            return _select_next_navmesh_waypoint(g_pos, g_foot_z, n_last, navmesh, ghost=ghost), False
         stair_idx = len(STAIR_NODES_1F_TO_B1) - 1
         ghost["_stair_idx"] = stair_idx
 
@@ -1059,6 +1104,18 @@ def _prevent_wall_climb_on_flat_floor(ghost, in_stair_mode):
         ghost.worldPosition = Vector((g_pos.x, g_pos.y, -1.95))
 
 
+def _get_ghost_pursuit_speed(player):
+    """動態讀取玩家移動速度並維持 1.1 倍比例，後續調整人速時鬼速自動同步。"""
+    if player is not None and hasattr(player, "components"):
+        for comp in player.components:
+            ms = getattr(comp, "move_speed", None)
+            if ms is None or ms <= 0.0:
+                ms = getattr(comp, "base_move_speed", None)
+            if ms is not None and ms > 0.0:
+                return (ms * 60.0) * GHOST_SPEED_MULTIPLIER
+    return GHOST_PURSUIT_SPEED
+
+
 def move_ghost_along_navmesh(ghost, player, navmesh, cont, steering, dt):
     """沿計算出的目標點推進鬼，搭配平地貼牆滑行、防爬牆保護、微步移動與卡死脫困，並平滑轉向。"""
     if steering is not None:
@@ -1084,7 +1141,7 @@ def move_ghost_along_navmesh(ghost, player, navmesh, cont, steering, dt):
             ghost["_stuck_anchor"] = None
             ghost["_escape_timer"] = 0.0
 
-        step = min(dist_xy, GHOST_PURSUIT_SPEED * dt)
+        step = min(dist_xy, _get_ghost_pursuit_speed(player) * dt)
 
         move_vec = Vector((dir_x, dir_y, 0.0))
         target_quat = move_vec.to_track_quat('X', 'Z')
@@ -1116,6 +1173,11 @@ def update_ghost_walk_animation(ghost, scene, is_moving, dt):
         if is_moving:
             if not was_playing or not arm.isPlayingAction(0):
                 saved_frame = ghost.get("_walk_frame", 1.0)
+                pursuit_mps = _get_ghost_pursuit_speed(scene.objects.get("player"))
+                anim_speed = max(
+                    1.8,
+                    (pursuit_mps / GHOST_STRIDE_CYCLE_METERS) * (WALK_ACTION_LENGTH / WALK_ACTION_BASE_FPS),
+                )
                 arm.playAction(
                     WALK_ACTION_NAME,
                     1.0,
@@ -1126,7 +1188,7 @@ def update_ghost_walk_animation(ghost, scene, is_moving, dt):
                     bge.logic.KX_ACTION_MODE_LOOP,
                     0.0,
                     0,
-                    WALK_ACTION_SPEED,
+                    anim_speed,
                 )
                 arm.setActionFrame(saved_frame, 0)
                 ghost["_walk_anim_playing"] = True
@@ -1164,32 +1226,78 @@ def disable_player_controls(player, camera):
                 comp.turn_speed = 0.0
 
 
+def _get_ghost_head_world_pos(ghost):
+    """取得鬼當下動畫姿態下精準的頭部／臉部世界座標（優先讀取 Ghost_Armature Head 骨架）。"""
+    try:
+        scene = bge.logic.getCurrentScene()
+        arm = scene.objects.get("Ghost_Armature")
+        if arm is not None and hasattr(arm, "channels"):
+            ch = arm.channels.get("Head")
+            if ch is not None and hasattr(ch, "pose_head") and hasattr(ch, "pose_tail"):
+                local_face = Vector(ch.pose_head) * 0.42 + Vector(ch.pose_tail) * 0.58
+                return arm.worldTransform @ local_face
+    except Exception:
+        pass
+    try:
+        # 備援：依實測鬼前傾姿態之頭部網格中心 (ghost local: +0.34, +0.05, +1.39)
+        return ghost.worldTransform @ Vector((0.34, 0.05, 1.39))
+    except Exception:
+        pos = ghost.worldPosition.copy()
+        pos.z += 1.39
+        return pos
+
+
 def update_capture_sequence(ghost, player, camera, dt, lock_controls=True):
     """
     捕獲（玩家死亡）演出：
     1. 鎖定玩家與鬼的移動
-    2. 鏡頭快速且平滑地轉向鬼的中心並微幅拉近焦距，給玩家明確的被抓壓迫感
-    3. 倒數結束後重置本局 (`restartGame()`)
+    2. 鏡頭迅速轉向並死死鎖定鬼的頭部／臉部，拉近焦距
+    3. 轉過去與鎖定期間施加高頻戰慄震動（旋轉＋微幅位移抖動）強化驚嚇壓迫感
     """
     if lock_controls:
         disable_player_controls(player, camera)
 
+    t = ghost.get("capture_timer", 0.0)
     if camera is not None:
+        if "_capture_base_local_pos" not in camera:
+            camera["_capture_base_local_pos"] = camera.localPosition.copy()
+        base_local_pos = camera["_capture_base_local_pos"]
+
+        # 使用未震動的基準位置計算朝向鬼頭部的精準視線向量
         cam_pos = camera.worldPosition
-        target_pos = ghost.worldPosition.copy()
-        # 仰視 2.30m 高大鬼的發光紅眼臉部 (origin + 1.38m) 營造強烈壓迫感
-        target_pos.z += 1.38
+        target_pos = _get_ghost_head_world_pos(ghost)
         look_vec = target_pos - cam_pos
         if look_vec.length > 1e-4:
             target_quat = look_vec.to_track_quat('-Z', 'Y')
-            cur_quat = camera.worldOrientation.to_quaternion()
-            camera.worldOrientation = cur_quat.slerp(target_quat, CAPTURE_TURN_LERP).to_matrix()
+            base_quat = ghost.get("_capture_base_quat")
+            if base_quat is None:
+                base_quat = camera.worldOrientation.to_quaternion()
+            turn_alpha = 1.0 - math.exp(-7.5 * dt)
+            base_quat = base_quat.slerp(target_quat, turn_alpha)
+            ghost["_capture_base_quat"] = base_quat
+
+            # 多頻有機戰慄震動：頻率維持高頻顫慄，幅度略微收斂以免看丟鬼臉
+            ramp = min(1.0, (t + dt) / 0.08)
+            decay = max(0.45, 1.0 - t * 0.35)
+            amp = ramp * decay
+            pitch_j = (math.sin(t * 58.0) * 0.6 + math.sin(t * 97.0 + 1.1) * 0.4) * 0.028 * amp
+            yaw_j = (math.cos(t * 67.0 + 0.4) * 0.6 + math.sin(t * 113.0 + 2.3) * 0.4) * 0.028 * amp
+            roll_j = (math.sin(t * 47.0 + 2.0) * 0.7 + math.cos(t * 83.0) * 0.3) * 0.036 * amp
+            shudder_quat = Euler((pitch_j, yaw_j, roll_j)).to_quaternion()
+            camera.worldOrientation = (base_quat @ shudder_quat).to_matrix()
+
+            # 搭配微幅攝影機局部座標戰慄抖動
+            pos_x = (math.sin(t * 73.0 + 0.5) * 0.6 + math.cos(t * 121.0) * 0.4) * 0.009 * amp
+            pos_z = (math.cos(t * 61.0 + 1.7) * 0.6 + math.sin(t * 103.0) * 0.4) * 0.008 * amp
+            camera.localPosition = base_local_pos + Vector((pos_x, 0.0, pos_z))
+
         try:
-            camera.lens = camera.lens + (CAPTURE_ZOOM_LENS - camera.lens) * 0.18
+            lens_alpha = 1.0 - math.exp(-8.0 * dt)
+            camera.lens = camera.lens + (CAPTURE_ZOOM_LENS - camera.lens) * lens_alpha
         except Exception:
             pass
 
-    ghost["capture_timer"] = ghost.get("capture_timer", 0.0) + dt
+    ghost["capture_timer"] = t + dt
     if ENABLE_RESTART_ON_CAPTURE and ghost["capture_timer"] >= CAPTURE_DURATION_SEC:
         bge.logic.restartGame()
 

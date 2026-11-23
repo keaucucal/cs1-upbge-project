@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -29,19 +30,28 @@ def build(output):
     if not any(c.module == 'ghost_pursuit_controller.update' for c in scene.objects['Ghost'].game.controllers):
         raise RuntimeError('Ghost source controller attachment differs from inspected 11/19 scene')
     source_hash = hashlib.sha256(SOURCE.read_bytes()).hexdigest()
-    original_spawn = scene.objects['player'].matrix_world.copy()
     build_escape.build(ROOT / '3d建模')
-    # Keep the teammate's player dimensions, pose, collision and stair geometry.
-    scene.objects['delta_start'].matrix_world = original_spawn
-    # The teammate player is 1.42m tall; old return centers penetrated the floor.
+    # 玩家出生於正門口內側 (44.20, -14.50, 3.98) 面朝大廳南方 (-Y)；鬼出生於大廳中間偏南 (43.50, -42.50, 3.92)
+    scene.objects['delta_start'].location = (44.20, -14.50, 3.98)
+    scene.objects['delta_start'].rotation_euler = (0.0, 0.0, math.pi)
+    scene.objects['player'].location = (44.20, -14.50, 3.98)
+    scene.objects['player'].rotation_euler = (0.0, 0.0, math.pi)
+    scene.objects['Ghost'].location = (43.50, -42.50, 3.92)
+    scene.objects['Ghost'].rotation_euler = (0.0, 0.0, math.pi / 2)
+    for comp in scene.objects['player'].game.components:
+        if comp.module == 'character_controller_basic' and 'Move Speed' in comp.properties:
+            comp.properties['Move Speed'].value = 0.042
+    # The teammate player is 1.42m tall; set return floor centers per floor (1F=3.99, B1=-1.90).
+    scene.objects['office_door_outside'].location.z = 3.99
+    scene.objects['lab_door_outside'].location.z = 3.99
+    scene.objects['power_door_outside'].location.z = -1.90
     for room in ('office', 'power', 'lab'):
-        scene.objects[room + '_door_outside'].location.z = 3.99
         scene.objects[room + '_inside'].location.z = .74
     image = bpy.data.images.load(str(ROOT / 'game_ui/labels.png'))
     image.name = 'Delta UI Labels'
     image.use_fake_user = True
     image.pack()
-    files = [ROOT / 'game_ui' / n for n in ('round_ui.py', 'escape_flow.py', 'escape_runtime.py', 'intro.py', 'round_camera.py')]
+    files = [ROOT / 'game_ui' / n for n in ('round_ui.py', 'escape_flow.py', 'escape_runtime.py', 'intro.py', 'round_camera.py', 'round_audio.py')]
     files += [ROOT / 'scripts' / n for n in ('ghost_pursuit_controller.py', 'character_controller_basic.py',
                                             'character_controller_first_person_camera.py')]
     hashes = {}
@@ -59,17 +69,23 @@ def build(output):
     with bpy.context.temp_override(object=ui, active_object=ui):
         if bpy.ops.logic.python_component_register(component_name='round_ui.RoundUI') != {'FINISHED'}:
             raise RuntimeError('Could not register shared round UI')
-    for key, asset in [('intro_movie', 'assets/opening.mp4'), ('escape_font', 'assets/fonts/NotoSansTC.ttf'),
+    for key, asset in [('intro_movie', 'assets/opening.mp4'), ('escape_movie', 'assets/escape.mov'),
+                       ('audio_dir', '音效'),
+                       ('escape_font', 'assets/fonts/NotoSansTC.ttf'),
                        ('eye_tracker_script', 'scripts/eye_tracker_daemon.py')]:
         build_escape.property_value(ui, key, '//' + os.path.relpath(ROOT / asset, output.parent))
     for text in bpy.data.texts:
         text.filepath = ''
     scene.camera = scene.objects['REAL_Camera_Exterior']
     scene.game_settings.show_mouse = True
+    scene.game_settings.logic_step_max = 2
+    scene.game_settings.physics_step_max = 2
     for screen in bpy.data.screens:
         for area in screen.areas:
             if area.type == 'VIEW_3D':
                 area.spaces.active.region_3d.view_perspective = 'CAMERA'
+                area.spaces.active.shading.use_scene_lights = False
+                area.spaces.active.shading.use_scene_world = False
     output.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(output), compress=True)
     report = {'source': str(SOURCE), 'source_sha256': source_hash, 'output': str(output),

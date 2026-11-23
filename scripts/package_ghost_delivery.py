@@ -35,13 +35,14 @@ def package(scene, output):
         if digest(ROOT / name) != expected:
             raise ValueError(f'Rebuild the scene: embedded source differs from {name}')
     files = list(sources) + [
-        'assets/opening.mp4', 'assets/fonts/NotoSansTC.ttf', 'assets/fonts/OFL.txt',
+        'assets/opening.mp4', 'assets/escape.mov', 'assets/fonts/NotoSansTC.ttf', 'assets/fonts/OFL.txt',
         'assets/fonts/README.md', 'scripts/eye_tracker_daemon.py',
         'scripts/models/face_landmarker.task', 'scripts/install_eye_tracker.cmd',
         'scripts/camera_preflight.py', 'scripts/package_ghost_delivery.py',
         'scripts/audit_ghost_delivery.py', 'README-WINDOWS.md',
         'docs/validation/windows-manual-checklist.md', 'docs/validation/ghost-code-review.md',
     ]
+    files += [str(p.relative_to(ROOT)) for p in sorted((ROOT / '音效').glob('*')) if p.is_file()]
     files += [str(p.relative_to(ROOT)) for p in sorted((ROOT / 'docs/validation').glob('ticket-*.md'))
               if int(p.name.split('-')[1]) >= 9]
     files += [str(p.relative_to(ROOT)) for p in sorted((ROOT / 'artifacts/native').glob('ghost-*.json'))]

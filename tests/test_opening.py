@@ -230,11 +230,11 @@ class OpeningRound(unittest.TestCase):
         self.ui.update()
         self.ui.update()
         self.assertEqual(self.owner['round_phase'], 'capture')
-        self.clock = 40.74
+        self.clock = 40.94
         self.tracking_frame(sockets[4], 2)
         self.ui.update()
         self.assertEqual(self.owner['round_phase'], 'capture')
-        self.clock = 40.76
+        self.clock = 40.96
         self.ui.update()
         self.assertEqual(self.owner['round_phase'], 'failure')
 
@@ -466,8 +466,8 @@ class OpeningRound(unittest.TestCase):
         import escape_runtime
         game = escape_runtime.get_round()
         for target in ('office_door', 'key', 'crowbar', 'room_return',
-                       'power_door', 'power_panel', 'room_return', 'lab_door',
-                       'usb', 'computer', 'room_return', 'exit'):
+                       'power_door', 'fuse', 'power_panel', 'room_return', 'lab_door',
+                       'usb', 'room_return', 'exit'):
             game.interact(target)
         return game
 
@@ -500,7 +500,7 @@ class OpeningRound(unittest.TestCase):
         view = escape_runtime.get_round().view()
         self.assertEqual((view.inventory, view.usb, view.power_on, view.power_unlocked,
                           view.lab_open, view.exit_unlocked, view.outcome),
-                         ((), 'absent', False, False, False, False, None))
+                         ((), 'plugged', False, False, False, False, None))
         self.ui.activate('crosshair')
         self.assertEqual(self.owner['round_phase'], 'intro')
 
@@ -515,7 +515,7 @@ class OpeningRound(unittest.TestCase):
         view = escape_runtime.get_round().view()
         self.assertEqual((view.inventory, view.usb, view.power_on, view.power_unlocked,
                           view.lab_open, view.exit_unlocked, view.outcome),
-                         ((), 'absent', False, False, False, False, None))
+                         ((), 'plugged', False, False, False, False, None))
         self.assertEqual(self.owner['round_phase'], 'playing')
         self.assertFalse(self.player.suspended)
 
@@ -523,10 +523,39 @@ class OpeningRound(unittest.TestCase):
         import escape_runtime
         game = escape_runtime.get_round()
         for target in ('office_door', 'key', 'crowbar', 'room_return',
-                       'power_door', 'power_panel', 'room_return', 'lab_door',
-                       'usb', 'computer', 'room_return'):
+                       'power_door', 'fuse', 'power_panel', 'room_return', 'lab_door',
+                       'usb', 'room_return'):
             game.interact(target)
         return game
+
+    def test_escape_exit_fades_plays_outro_and_allows_hold_space_skip_to_success(self):
+        import escape_runtime
+        self.play_without_intro()
+        self.complete_escape_without_exit()
+        self.clock = 10.0
+        view = escape_runtime.interact(self.scene, 'exit')
+        self.assertEqual(view.outcome, 'success')
+        self.assertEqual(self.owner['round_phase'], 'escape_fade')
+        self.assertTrue(self.player.suspended)
+        self.assertFalse(escape_runtime.ghost_activity_allowed(self.scene))
+        # Mid-fade still fading
+        self.clock = 10.6
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'escape_fade')
+        # Fade completes at 1.2s -> starts outro movie
+        self.clock = 11.21
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'outro')
+        self.assertIsNotNone(self.ui.movie)
+        # Hold SPACE for 0.8s skips escape animation to success menu
+        self.keys['space'].active = True
+        self.clock = 11.3
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'outro')
+        self.clock = 12.15
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'success')
+        self.assertIsNone(self.ui.movie)
 
     def test_capture_precedes_room_or_exit_interaction_and_locks_failure_immediately(self):
         import escape_runtime
@@ -539,10 +568,10 @@ class OpeningRound(unittest.TestCase):
         self.assertEqual(self.owner['round_phase'], 'capture')
         self.assertTrue(self.player.suspended)
         self.assertFalse(self.ui_module.finish_round(self.scene, 'success'))
-        self.clock = .99
+        self.clock = 1.19
         self.ui.update()
         self.assertEqual(self.owner['round_phase'], 'capture')
-        self.clock = 1.0
+        self.clock = 1.21
         self.ui.update()
         self.assertEqual(self.owner['round_phase'], 'failure')
 
@@ -568,7 +597,7 @@ class OpeningRound(unittest.TestCase):
         camera = self.scene.objects['player_camera_firstperson']
         camera.lens = 23.5
         escape_runtime.interact(self.scene, 'office_door')
-        self.clock = 1.0
+        self.clock = 1.25
         self.ui.update()
         self.ui.activate('retry')
         self.assertEqual(self.owner['round_phase'], 'playing')
@@ -605,7 +634,7 @@ class OpeningRound(unittest.TestCase):
         self.assertIsNone(escape_runtime.interact(self.scene, 'exit').outcome)
         self.clock = 12
         self.assertEqual(escape_runtime.interact(self.scene, 'exit').outcome, 'failure')
-        self.clock = 13
+        self.clock = 13.25
         self.ui.update()
         self.ui.activate('retry')
         self.assertEqual(escape_runtime.get_round().view().inventory, ())
@@ -622,6 +651,32 @@ class OpeningRound(unittest.TestCase):
         self.ui.update()
         self.assertEqual(self.owner['round_phase'], 'intro')
         self.assertTrue(self.player.suspended)
+
+    def test_title_volume_menu_adjusts_and_persists_volume(self):
+        self.assertFalse(self.ui.volume_menu_open)
+        self.assertAlmostEqual(self.ui.audio.master_volume, 0.7, places=2)
+        self.ui.activate('volume_menu')
+        self.assertTrue(self.ui.volume_menu_open)
+        self.ui.activate('vol_down')
+        self.assertAlmostEqual(self.ui.audio.master_volume, 0.6, places=2)
+        self.ui.activate('vol_down')
+        self.assertAlmostEqual(self.ui.audio.master_volume, 0.5, places=2)
+        self.ui.activate('vol_up')
+        self.assertAlmostEqual(self.ui.audio.master_volume, 0.6, places=2)
+        self.ui.activate('vol_mute')
+        self.assertTrue(self.ui.audio.muted)
+        self.assertEqual(self.ui.audio.effective_volume, 0.0)
+        self.ui.activate('vol_mute')
+        self.assertFalse(self.ui.audio.muted)
+        # Drag slider to midpoint -> 50%
+        sx, _sy, sw, _sh = self.ui_module.VOLUME_SLIDER_RECT
+        self.ui._set_volume_from_canvas_x(sx + sw * 0.5)
+        self.assertAlmostEqual(self.ui.audio.master_volume, 0.5, places=2)
+        self.ui.activate('vol_close')
+        self.assertFalse(self.ui.volume_menu_open)
+        # Persists across round restart
+        self.ui.start({'Development shortcuts': False})
+        self.assertAlmostEqual(self.ui.audio.master_volume, 0.5, places=2)
 
 
 if __name__ == '__main__': unittest.main()

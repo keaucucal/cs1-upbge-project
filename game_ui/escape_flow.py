@@ -17,6 +17,7 @@ class RoundView:
     usb: str
     exit_unlocked: bool
     outcome: Optional[str]
+    fuse: str = 'absent'
 
 
 class EscapeRound:
@@ -32,8 +33,9 @@ class EscapeRound:
         self.message = ''
         self.power_unlocked = False
         self.power_on = False
+        self.fuse = 'absent'
         self.lab_open = False
-        self.usb = 'absent'
+        self.usb = 'plugged'
         self.exit_unlocked = False
         self.outcome = None
 
@@ -45,7 +47,7 @@ class EscapeRound:
                 self.outcome = 'success'
                 self.message = '逃脫成功'
             else:
-                self.message = '出口門禁尚未解除，請先完成任務'
+                self.message = '需要從實驗室取得 USB 才能從正門逃脫'
         elif self.scene == 'delta' and target == 'lab_door':
             if self.lab_open or not self.lab_requirements():
                 self.lab_open = True
@@ -66,19 +68,20 @@ class EscapeRound:
         elif self.scene in ('office', 'power', 'lab') and target == 'room_return':
             self.scene, self.spawn = 'delta', self.scene + '_door_outside'
             self.message = '返回台達'
+        elif self.scene == 'power' and target == 'fuse' and self.fuse == 'absent':
+            self.fuse = 'held'
+            self.message = '取得保險絲，請放入指定位置'
         elif self.scene == 'power' and target == 'power_panel':
-            self.power_on = True
-            self.message = '供電已恢復'
-        elif self.scene == 'lab' and target == 'usb' and self.usb == 'absent':
-            self.usb = 'held'
-            self.message = '取得 USB，請插入電腦'
-        elif self.scene == 'lab' and target == 'computer':
-            if self.usb in ('held', 'inserted'):
-                self.usb = 'inserted'
-                self.exit_unlocked = True
-                self.message = 'USB 已插入，出口門禁已解除'
+            if self.fuse in ('held', 'inserted'):
+                self.fuse = 'inserted'
+                self.power_on = True
+                self.message = '保險絲已放入，供電已恢復'
             else:
-                self.message = '需要 USB 才能解除出口門禁'
+                self.message = '需要保險絲才能恢復供電'
+        elif self.scene == 'lab' and target == 'usb' and self.usb == 'plugged':
+            self.usb = 'held'
+            self.exit_unlocked = True
+            self.message = '已從電腦拔下 USB，立即前往台達正門出口逃脫'
         elif self.scene == 'office' and target in ('key', 'crowbar'):
             if target not in self.items:
                 self.items.add(target)
@@ -99,21 +102,55 @@ class EscapeRound:
         inventory = tuple(item for item in ('key', 'crowbar') if item in self.items)
         pickups = tuple(item for item in ('key', 'crowbar')
                         if self.scene == 'office' and item not in self.items)
+        if self.fuse == 'held':
+            inventory += ('fuse',)
         if self.usb == 'held':
             inventory += ('usb',)
-        if self.scene == 'lab' and self.usb == 'absent':
+        if self.scene == 'power' and self.fuse == 'absent':
+            pickups = ('fuse',)
+        if self.scene == 'lab' and self.usb == 'plugged':
             pickups = ('usb',)
-        objective = ('前往系辦取得鑰匙與撬棍' if len(inventory) < 2
-                     else '使用鑰匙進入配電室恢復供電')
+        objective = ('前往系辦取得鑰匙與撬棍' if not ({'key', 'crowbar'} <= self.items)
+                     else '使用鑰匙前往位於地下室的配電室，放入保險絲恢復供電')
         if self.power_on and 'crowbar' in self.items:
-            objective = '使用撬棍開啟實驗室入口'
+            objective = '返回一樓，使用撬棍開啟實驗室入口'
         if self.lab_open:
-            objective = '在實驗室尋找 USB 並操作電腦'
+            objective = '在實驗室從助教電腦主機拔下 USB'
         if self.exit_unlocked:
-            objective = '返回台達指定出口逃脫'
+            objective = '已持有 USB，立即返回台達正門出口逃脫'
         return RoundView(self.scene, self.spawn, inventory, pickups, objective, self.message,
                          self.power_unlocked, self.power_on, self.lab_open,
-                         self.usb, self.exit_unlocked, self.outcome)
+                         self.usb, self.exit_unlocked, self.outcome, self.fuse)
+
+    def highlight_state(self, target):
+        """Return 'ready' (warm yellow/white glow), 'locked' (red glow), or None (no glow)."""
+        if self.outcome is not None or not target:
+            return None
+        if self.scene == 'delta':
+            if target == 'office_door':
+                return 'ready'
+            if target == 'power_door':
+                return 'ready' if (self.power_unlocked or 'key' in self.items) else 'locked'
+            if target == 'lab_door':
+                return 'ready' if (self.lab_open or not self.lab_requirements()) else 'locked'
+            if target == 'exit':
+                return 'ready' if self.exit_unlocked else 'locked'
+            return None
+        if target == 'room_return' and self.scene in ('office', 'power', 'lab'):
+            return 'ready'
+        if self.scene == 'office' and target in ('key', 'crowbar'):
+            return 'ready' if target not in self.items else None
+        if self.scene == 'power':
+            if target == 'fuse':
+                return 'ready' if self.fuse == 'absent' else None
+            if target == 'power_panel':
+                if self.power_on:
+                    return None
+                return 'ready' if self.fuse == 'held' else 'locked'
+        if self.scene == 'lab':
+            if target == 'usb':
+                return 'ready' if self.usb == 'plugged' else None
+        return None
 
     def lab_requirements(self):
         return tuple(condition for condition, ready in
@@ -124,13 +161,11 @@ class EscapeRound:
         if self.outcome is not None:
             return ''
         if self.scene == 'delta' and target == 'exit':
-            return 'E 從指定出口逃脫' if self.exit_unlocked else 'E 出口（門禁尚未解除）'
-        if self.scene == 'lab' and target == 'usb' and self.usb == 'absent':
-            return 'E 拾取 USB'
-        if self.scene == 'lab' and target == 'computer':
-            if self.usb == 'inserted':
-                return 'E 電腦（出口門禁已解除）'
-            return 'E 插入 USB 解除出口門禁' if self.usb == 'held' else 'E 電腦（需要 USB）'
+            return 'E 使用 USB 從正門逃脫' if self.exit_unlocked else 'E 正門出口（需要實驗室的 USB）'
+        if self.scene == 'power' and target == 'fuse' and self.fuse == 'absent':
+            return 'E 拾取保險絲'
+        if self.scene == 'lab' and target == 'usb' and self.usb == 'plugged':
+            return 'E 從電腦拔下 USB'
         if self.scene == 'delta' and target == 'lab_door':
             if self.lab_open:
                 return 'E 進入實驗室'
@@ -143,7 +178,9 @@ class EscapeRound:
         if self.scene == 'delta' and target == 'office_door':
             return 'E 進入系辦'
         if self.scene == 'power' and target == 'power_panel':
-            return 'E 配電箱（供電已恢復）' if self.power_on else 'E 操作配電箱恢復供電'
+            if self.power_on:
+                return 'E 保險絲座（供電已恢復）'
+            return 'E 放入保險絲恢復供電' if self.fuse == 'held' else 'E 保險絲座（需要保險絲）'
         if self.scene in ('power', 'lab') and target == 'room_return':
             return 'E 返回台達'
         if self.scene == 'office':

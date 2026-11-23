@@ -6,6 +6,7 @@ import bge
 import intro
 import escape_runtime
 import round_camera
+import round_audio
 
 UI_NAME = "Delta Round UI"
 PLAYER_NAME = "player"
@@ -17,18 +18,36 @@ TITLE, INTRO, PLAYING, SUCCESS, FAILURE = "title", "intro", "playing", "success"
 WAITING = 'camera_wait'
 CAMERA_FAULT = 'camera_fault'
 CAPTURE = 'capture'
-CAPTURE_SECONDS = 1.0
+CAPTURE_SECONDS = 1.2
+ESCAPE_FADE = 'escape_fade'
+OUTRO = 'outro'
+ESCAPE_FADE_SECONDS = 1.2
 LABELS = ("title", "start", "objective", "success", "failure", "retry", "menu")
 
 # Rectangles use a 1280 × 720 reference canvas with a top-left origin.
 BUTTONS = {
-    TITLE: (("camera", (112, 386, 390, 62)), ("crosshair", (112, 460, 390, 62))),
+    TITLE: (
+        ("camera", (112, 386, 390, 62)),
+        ("crosshair", (112, 460, 390, 62)),
+        ("volume_menu", (112, 534, 390, 56)),
+    ),
     SUCCESS: (("menu", (509, 404, 262, 62)),),
     FAILURE: (
         ("retry", (362, 404, 262, 62)),
         ("menu", (656, 404, 262, 62)),
     ),
 }
+
+VOLUME_PANEL_RECT = (536, 386, 424, 204)
+VOLUME_SLIDER_RECT = (566, 464, 364, 28)
+VOLUME_CONTROLS = (
+    ("vol_close", (918, 396, 32, 30)),
+    ("vol_slider", VOLUME_SLIDER_RECT),
+    ("vol_down", (566, 518, 76, 44)),
+    ("vol_up", (652, 518, 76, 44)),
+    ("vol_mute", (738, 518, 114, 44)),
+    ("vol_test", (862, 518, 68, 44)),
+)
 
 
 def is_playing(scene):
@@ -69,6 +88,23 @@ def finish_round(scene, outcome):
     return True
 
 
+def get_audio(scene):
+    owner = scene.objects.get(UI_NAME)
+    if owner is None:
+        return None
+    for component in getattr(owner, 'components', ()):
+        if hasattr(component, 'audio') and component.audio is not None:
+            return component.audio
+    return None
+
+
+def play_sfx(scene, key):
+    audio = get_audio(scene)
+    if audio is not None:
+        return audio.play_sfx(key)
+    return False
+
+
 def begin_capture(scene):
     """Lock failure now; the capture camera is presentation after the result."""
     if not is_playing(scene) or not escape_runtime.get_round().finish(FAILURE):
@@ -77,6 +113,28 @@ def begin_capture(scene):
     owner[PHASE] = CAPTURE
     owner['capture_started'] = bge.logic.getRealTime()
     scene.objects[PLAYER_NAME].suspendPhysics()
+    play_sfx(scene, 'jumpscare')
+    return True
+
+
+def begin_escape(scene):
+    """Lock success now; slowly fade to black then play the escape movie before the end menu."""
+    if not is_playing(scene):
+        return False
+    game = escape_runtime.get_round()
+    if game.view().outcome not in (None, SUCCESS):
+        return False
+    if game.view().outcome is None:
+        game.finish(SUCCESS)
+    owner = scene.objects[UI_NAME]
+    owner[PHASE] = ESCAPE_FADE
+    owner['escape_fade_started'] = bge.logic.getRealTime()
+    scene.objects[PLAYER_NAME].suspendPhysics()
+    escape_runtime.set_gameplay_paused(scene, True)
+    audio = get_audio(scene)
+    if audio is not None:
+        audio.sync_state(ESCAPE_FADE, game.view().scene)
+        audio.play_sfx('escape')
     return True
 
 
@@ -93,8 +151,14 @@ class RoundUI(bge.types.KX_PythonComponent):
         self.resume_phase = PLAYING
         self.object['camera_ready'] = False
         self.object['camera_error'] = ''
+        audio_dir = self.object.get('audio_dir')
+        audio_path = bge.logic.expandPath(audio_dir) if audio_dir else None
+        self.audio = round_audio.RoundAudio(audio_path, bge.logic.getRealTime)
+        self.volume_menu_open = False
+        self.dragging_volume = False
         if hasattr(self.scene, 'onRemove'):
             self.scene.onRemove.append(self.close_camera)
+            self.scene.onRemove.append(self.close_audio)
         self.movie = None
         self.intro_error = None
         self.shaders = None
@@ -104,6 +168,7 @@ class RoundUI(bge.types.KX_PythonComponent):
         if retry:
             self.object['round_mode'] = 'crosshair'
         self.sync_phase()
+        self.sync_audio()
         self.scene.post_draw.append(self.draw)
 
     def close_camera(self, *args):
@@ -112,7 +177,37 @@ class RoundUI(bge.types.KX_PythonComponent):
             self.camera = None
         self.object['camera_ready'] = False
 
+    def close_audio(self, *args):
+        if getattr(self, 'audio', None) is not None:
+            self.audio.close()
+
+    def sync_audio(self):
+        if getattr(self, 'audio', None) is None:
+            return
+        try:
+            room = escape_runtime.get_round().view().scene
+        except Exception:
+            room = 'delta'
+        phase = self.object.get(PHASE, TITLE)
+        player_moving = bool(self.player.get('_player_moving', False)) if phase == PLAYING else False
+        ghost = self.scene.objects.get('Ghost')
+        in_delta_play = (phase == PLAYING and room == 'delta')
+        ghost_moving = bool(ghost is not None and ghost.get('state') == 'PURSUIT' and in_delta_play)
+        ghost_dist = None
+        if ghost is not None and in_delta_play:
+            try:
+                diff = ghost.worldPosition - self.player.worldPosition
+                ghost_dist = (diff[0] ** 2 + diff[1] ** 2 + diff[2] ** 2) ** 0.5
+            except Exception:
+                ghost_dist = None
+        self.audio.sync_state(
+            phase, room, bge.logic.getRealTime(), self.movie,
+            player_moving=player_moving, ghost_moving=ghost_moving, ghost_distance=ghost_dist,
+        )
+
     def poll_camera(self):
+        if self.object.get(PHASE) in (ESCAPE_FADE, OUTRO, SUCCESS):
+            return
         if self.camera is not None:
             self.camera.poll()
             self.object['camera_ready'] = self.camera.ready
@@ -148,8 +243,10 @@ class RoundUI(bge.types.KX_PythonComponent):
         if phase == self.displayed_phase:
             return
 
+        if phase in (ESCAPE_FADE, OUTRO, SUCCESS):
+            self.close_camera()
         self.scene.active_camera = self.scene.objects[
-            TITLE_CAMERA if phase == TITLE else ("Delta Intro Camera" if phase == INTRO else GAME_CAMERA)
+            TITLE_CAMERA if phase == TITLE else ("Delta Intro Camera" if phase in (INTRO, OUTRO) else GAME_CAMERA)
         ]
         if playing:
             self.player.restorePhysics()
@@ -159,11 +256,43 @@ class RoundUI(bge.types.KX_PythonComponent):
         reticle = self.scene.objects.get('Reticle_UI')
         if reticle is not None:
             reticle.setVisible(playing, True)
-        bge.render.showMouse(not playing)
+        bge.render.showMouse(not playing and phase not in (ESCAPE_FADE, OUTRO))
         self.displayed_phase = phase
 
     def activate(self, action):
+        if action == 'volume_menu' and self.object[PHASE] == TITLE:
+            self.audio.play_sfx('ui_click')
+            self.volume_menu_open = not self.volume_menu_open
+            self.dragging_volume = False
+            return
+        if action == 'vol_close':
+            self.audio.play_sfx('ui_click')
+            self.volume_menu_open = False
+            self.dragging_volume = False
+            return
+        if action == 'vol_down':
+            self.audio.adjust_volume(-0.10)
+            self.audio.play_sfx('ui_click')
+            self.sync_audio()
+            return
+        if action == 'vol_up':
+            self.audio.adjust_volume(0.10)
+            self.audio.play_sfx('ui_click')
+            self.sync_audio()
+            return
+        if action == 'vol_mute':
+            self.audio.toggle_mute()
+            if not self.audio.muted:
+                self.audio.play_sfx('ui_click')
+            self.sync_audio()
+            return
+        if action == 'vol_test':
+            self.audio.play_sfx('door')
+            return
         if action in ('crosshair', 'camera') and self.object[PHASE] == TITLE:
+            self.audio.play_sfx('ui_click')
+            self.volume_menu_open = False
+            self.dragging_volume = False
             self.object['round_mode'] = action
             action = 'start'
         if action == "start":
@@ -178,12 +307,14 @@ class RoundUI(bge.types.KX_PythonComponent):
             try:
                 self.movie = intro.Movie(self.scene, self.object.get(
                     'intro_movie', '//../../../assets/opening.mp4'))
+                self.audio.sync_movie_volume(self.movie, INTRO)
             except Exception as error:
                 self.intro_error = str(error)
                 print('Opening playback error:', error)
         elif action == 'reconnect':
             if self.object[PHASE] != CAMERA_FAULT:
                 return
+            self.audio.play_sfx('ui_click')
             self.close_camera()
             self.object['camera_error'] = ''
             self.camera = round_camera.Camera(bge.logic.expandPath(self.object.get(
@@ -198,8 +329,14 @@ class RoundUI(bge.types.KX_PythonComponent):
             if self.movie is not None:
                 self.movie.close()
                 self.movie = None
+            if getattr(self, 'audio', None) is not None:
+                self.audio.stop_oneshots()
+                self.audio.play_sfx('ui_click')
+            self.volume_menu_open = False
+            self.dragging_volume = False
             escape_runtime.reset(self.scene)
             self.object['capture_started'] = 0.0
+            self.object['escape_fade_started'] = 0.0
             self.intro_error = None
             if action == 'retry':
                 if self.camera is not None:
@@ -212,6 +349,7 @@ class RoundUI(bge.types.KX_PythonComponent):
             if action == 'menu':
                 self.object['round_mode'] = None
         self.sync_phase()
+        self.sync_audio()
 
     @staticmethod
     def canvas():
@@ -220,22 +358,64 @@ class RoundUI(bge.types.KX_PythonComponent):
         scale = min(width / 1280, height / 720)
         return width, height, scale, (width - 1280 * scale) / 2, (height - 720 * scale) / 2
 
-    def hovered_button(self, phase):
+    def mouse_canvas_pos(self):
         width, height, scale, left, top = self.canvas()
         mouse_x, mouse_y = bge.logic.mouse.position
-        x, y = (mouse_x * width - left) / scale, (mouse_y * height - top) / scale
+        return (mouse_x * width - left) / scale, (mouse_y * height - top) / scale
+
+    def hovered_button(self, phase):
+        x, y = self.mouse_canvas_pos()
+        if phase == TITLE and self.volume_menu_open:
+            for action, (bx, by, bw, bh) in VOLUME_CONTROLS:
+                if bx <= x < bx + bw and by <= y < by + bh:
+                    return action
         for action, (bx, by, bw, bh) in BUTTONS[phase]:
             if bx <= x < bx + bw and by <= y < by + bh:
                 return action
         return None
 
+    def _set_volume_from_canvas_x(self, x):
+        sx, _sy, sw, _sh = VOLUME_SLIDER_RECT
+        ratio = max(0.0, min(1.0, (x - sx) / sw))
+        self.audio.set_master_volume(ratio)
+        self.sync_audio()
+
     def update(self):
+        self._update_step()
+        self.sync_audio()
+
+    def _update_step(self):
         self.poll_camera()
-        if bge.logic.keyboard.inputs[bge.events.ESCKEY].activated:
+        keys = bge.logic.keyboard.inputs
+        if keys[bge.events.ESCKEY].activated:
+            if self.movie is not None:
+                self.movie.close()
+                self.movie = None
             self.close_camera()
+            self.close_audio()
+            return
+        n_key = getattr(bge.events, 'NKEY', None)
+        if n_key is not None and n_key in keys and keys[n_key].activated:
+            self.audio.toggle_mute()
+        if self.object[PHASE] == ESCAPE_FADE:
+            self.sync_phase()
+            if bge.logic.getRealTime() - self.object.get('escape_fade_started', 0.0) >= ESCAPE_FADE_SECONDS:
+                if self.movie is not None:
+                    self.movie.close()
+                    self.movie = None
+                self.audio.stop_oneshots()
+                try:
+                    self.movie = intro.Movie(self.scene, self.object.get(
+                        'escape_movie', '//../assets/escape.mov'))
+                    self.audio.sync_movie_volume(self.movie, OUTRO)
+                    self.object[PHASE] = OUTRO
+                except Exception as error:
+                    self.movie = None
+                    print('Escape movie playback error:', error)
+                    self.object[PHASE] = SUCCESS
+                self.sync_phase()
             return
         if self.object[PHASE] in (WAITING, CAMERA_FAULT):
-            keys = bge.logic.keyboard.inputs
             if keys[bge.events.MKEY].activated:
                 self.activate('menu')
             elif self.object[PHASE] == CAMERA_FAULT:
@@ -260,7 +440,6 @@ class RoundUI(bge.types.KX_PythonComponent):
         if phase_changed or self.object[PHASE] != phase_before_sync:
             return
         phase = self.object[PHASE]
-        keys = bge.logic.keyboard.inputs
         if phase == INTRO:
             if self.intro_error:
                 if keys[bge.events.ENTERKEY].activated:
@@ -277,6 +456,23 @@ class RoundUI(bge.types.KX_PythonComponent):
                 self.intro_error = str(error)
                 print('Opening playback error:', error)
             return
+        if phase == OUTRO:
+            if self.movie is None:
+                self.object[PHASE] = SUCCESS
+                self.sync_phase()
+                return
+            try:
+                if self.movie.update(bge.logic.getRealTime(), keys[bge.events.SPACEKEY].active):
+                    self.movie = None
+                    self.object[PHASE] = SUCCESS
+                    self.sync_phase()
+            except Exception as error:
+                self.movie.close()
+                self.movie = None
+                print('Escape movie playback error:', error)
+                self.object[PHASE] = SUCCESS
+                self.sync_phase()
+            return
         if phase == PLAYING:
             if keys[bge.events.MKEY].activated:
                 self.activate('menu')
@@ -290,11 +486,23 @@ class RoundUI(bge.types.KX_PythonComponent):
             self.sync_phase()
             return
 
+        left_mouse = bge.logic.mouse.inputs[bge.events.LEFTMOUSE]
+        if phase == TITLE and self.volume_menu_open:
+            if self.dragging_volume:
+                if left_mouse.active:
+                    x, _y = self.mouse_canvas_pos()
+                    self._set_volume_from_canvas_x(x)
+                    return
+                self.dragging_volume = False
         if keys[bge.events.ENTERKEY].activated:
             self.activate(BUTTONS[phase][0][0])
-        elif bge.logic.mouse.inputs[bge.events.LEFTMOUSE].activated:
+        elif left_mouse.activated:
             action = self.hovered_button(phase)
-            if action:
+            if action == 'vol_slider':
+                self.dragging_volume = True
+                x, _y = self.mouse_canvas_pos()
+                self._set_volume_from_canvas_x(x)
+            elif action:
                 self.activate(action)
 
     def vertices(self, rect):
@@ -373,6 +581,22 @@ class RoundUI(bge.types.KX_PythonComponent):
             return
         if phase == CAPTURE:
             return
+        if phase == ESCAPE_FADE:
+            started = self.object.get('escape_fade_started', bge.logic.getRealTime())
+            progress = max(0.0, min(1.0, (bge.logic.getRealTime() - started) / ESCAPE_FADE_SECONDS))
+            alpha = progress * progress * (3.0 - 2.0 * progress)
+            self.rectangle((-4096, -4096, 9472, 8912), (0, 0, 0, alpha))
+            return
+        if phase == OUTRO:
+            if self.movie is not None:
+                for border in ((-4096, -4096, 4096, 9472), (1280, -4096, 4096, 9472),
+                               (0, -4096, 1280, 4096), (0, 720, 1280, 4096)):
+                    self.rectangle(border, (0, 0, 0, 1))
+                self.rectangle((400, 658, 480, 42), (0, 0, 0, 0.65))
+                self.text('Hold SPACE to skip', 516, 687)
+            else:
+                self.rectangle((-4096, -4096, 9472, 8912), (0, 0, 0, 1))
+            return
         if phase == INTRO:
             if self.intro_error:
                 self.rectangle((-4096, -4096, 9472, 8912), (0, 0, 0, 1))
@@ -403,13 +627,63 @@ class RoundUI(bge.types.KX_PythonComponent):
         for index, (action, rect) in enumerate(BUTTONS[phase]):
             x, y, width, height = rect
             color = (0.38, 0.18, 0.14, 1) if index == 0 else (0.14, 0.18, 0.20, 1)
+            if action == 'volume_menu' and self.volume_menu_open:
+                color = (0.24, 0.30, 0.34, 1)
             if action == hovered:
                 color = tuple(channel + 0.12 for channel in color[:3]) + (1,)
             self.rectangle(rect, color)
-            if action in ('crosshair', 'camera'):
-                import blf
-                if not hasattr(self, 'mode_font'):
-                    self.mode_font = blf.load(bge.logic.expandPath(self.object['escape_font']))
-                self.text('攝影機模式開始' if action == 'camera' else '純準心模式開始', x + 35, y + 40, 28, self.mode_font)
+            if action in ('crosshair', 'camera', 'volume_menu'):
+                font = self._ui_font()
+                if action == 'volume_menu':
+                    vol_text = '靜音' if self.audio.muted else f'{int(round(self.audio.master_volume * 100))}%'
+                    self.text(f'音量設定：{vol_text}', x + 35, y + 36, 25, font)
+                else:
+                    self.text('攝影機模式開始' if action == 'camera' else '純準心模式開始', x + 35, y + 40, 28, font)
             else:
                 self.label(action, x + width / 2, y + height / 2, 37)
+
+        if phase == TITLE and self.volume_menu_open:
+            self._draw_volume_panel(hovered)
+
+    def _ui_font(self):
+        import blf
+        if not hasattr(self, 'mode_font'):
+            path = self.object.get('escape_font', '')
+            self.mode_font = blf.load(bge.logic.expandPath(path)) if path else 0
+        return self.mode_font
+
+    def _draw_volume_panel(self, hovered):
+        font = self._ui_font()
+        px, py, pw, ph = VOLUME_PANEL_RECT
+        self.rectangle((px - 2, py - 2, pw + 4, ph + 4), (0.67, 0.29, 0.19, 0.75))
+        self.rectangle(VOLUME_PANEL_RECT, (0.05, 0.07, 0.09, 0.94))
+        pct = int(round(self.audio.master_volume * 100))
+        status_txt = f'主音量：{pct}%（已靜音）' if self.audio.muted else f'主音量：{pct}%'
+        self.text('音量調節', px + 26, py + 38, 26, font)
+        self.text(status_txt, px + 26, py + 70, 20, font)
+
+        sx, sy, sw, sh = VOLUME_SLIDER_RECT
+        self.rectangle((sx, sy + 8, sw, sh - 16), (0.18, 0.21, 0.24, 1.0))
+        fill_w = max(0, sw * self.audio.effective_volume)
+        if fill_w > 0:
+            self.rectangle((sx, sy + 8, fill_w, sh - 16), (0.76, 0.34, 0.20, 1.0))
+        knob_x = sx + sw * self.audio.effective_volume - 7
+        self.rectangle((knob_x, sy + 1, 14, sh - 2), (0.94, 0.92, 0.88, 1.0))
+
+        labels = {
+            'vol_close': ('×', 9, 23, 22),
+            'vol_down': ('-10%', 14, 29, 20),
+            'vol_up': ('+10%', 12, 29, 20),
+            'vol_mute': ('取消靜音' if self.audio.muted else '靜音', 18 if self.audio.muted else 36, 29, 20),
+            'vol_test': ('試聽', 14, 29, 20),
+        }
+        for action, rect in VOLUME_CONTROLS:
+            if action == 'vol_slider':
+                continue
+            bx, by, bw, bh = rect
+            base = (0.36, 0.16, 0.14, 1.0) if (action == 'vol_mute' and self.audio.muted) else (0.15, 0.19, 0.22, 1.0)
+            if action == hovered:
+                base = tuple(c + 0.12 for c in base[:3]) + (1.0,)
+            self.rectangle(rect, base)
+            txt, ox, oy, sz = labels[action]
+            self.text(txt, bx + ox, by + oy, sz, font)

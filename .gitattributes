@@ -1,3 +1,6 @@
 *.blend binary
 *.mp4 binary
+*.mov binary
+*.mp3 binary
+*.m4a binary
 *.pdf binary

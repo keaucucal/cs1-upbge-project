@@ -95,14 +95,12 @@ def _is_parent_alive(parent_pid):
 
 def _open_webcam(camera_index):
     import cv2
-    # Windows 優先使用 DirectShow (CAP_DSHOW) 加速開機與即時釋放
+    # Windows 優先使用 DirectShow (CAP_DSHOW) 加速開機與即時釋放；
+    # 不強制重設硬體解析度/FPS，避免 USB 鏡頭反覆重啟閃燈與多花 1.6 秒，改由軟體端縮放至 320x240。
     backends = [cv2.CAP_DSHOW, cv2.CAP_ANY] if os.name == "nt" else [cv2.CAP_ANY]
     for backend in backends:
         cap = cv2.VideoCapture(camera_index, backend)
         if cap is not None and cap.isOpened():
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 320)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 240)
-            cap.set(cv2.CAP_PROP_FPS, 30)
             cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
             ok, _ = cap.read()
             if ok:
@@ -152,7 +150,7 @@ def main():
     parser.add_argument("--threshold", type=float, default=0.45)
     parser.add_argument("--close-debounce", type=float, default=0.10)
     parser.add_argument("--no-face-grace", type=float, default=0.50)
-    parser.add_argument("--heartbeat-timeout", type=float, default=0.60)
+    parser.add_argument("--heartbeat-timeout", type=float, default=8.0)
     parser.add_argument("--preview", action="store_true")
     parser.add_argument("--standalone", action="store_true")
     parser.add_argument("--model", type=str, default="")
@@ -163,26 +161,34 @@ def main():
 
     tx_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     rx_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    rx_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if os.name != "nt":
+        rx_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         rx_sock.bind(("127.0.0.1", args.cmd_port))
         rx_sock.setblocking(False)
     except OSError:
-        if args.session:
+        # 若已有舊行程佔用 cmd_port，先試著送 quit 讓舊行程退出後重綁
+        bound = False
+        try:
+            tx_sock.sendto(b'{"cmd":"quit"}', ("127.0.0.1", args.cmd_port))
+            for _ in range(5):
+                time.sleep(0.1)
+                try:
+                    rx_sock.bind(("127.0.0.1", args.cmd_port))
+                    rx_sock.setblocking(False)
+                    bound = True
+                    break
+                except OSError:
+                    pass
+        except OSError:
+            pass
+        if not bound and args.session:
             tx_sock.sendto(json.dumps({'session': args.session, 'seq': 1,
                 'status': 'no_camera', 'reason': 'Camera command port already in use'}).encode(),
                 ('127.0.0.1', args.status_port))
             tx_sock.close()
             rx_sock.close()
             return
-        # 若已有舊行程佔用 cmd_port，先試著送 quit 讓舊行程退出後重綁
-        try:
-            tx_sock.sendto(b'{"cmd":"quit"}', ("127.0.0.1", args.cmd_port))
-            time.sleep(0.25)
-            rx_sock.bind(("127.0.0.1", args.cmd_port))
-            rx_sock.setblocking(False)
-        except OSError:
-            pass
 
     sequence = 0
     barrier = ""
@@ -335,6 +341,8 @@ def main():
                 time.sleep(0.015)
                 continue
 
+            if frame.shape[1] > 320:
+                frame = cv2.resize(frame, (320, 240))
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
             ts_ms = max(last_ts_ms + 1, int((now_mono - start_mono) * 1000))

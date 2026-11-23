@@ -2,6 +2,7 @@
 *.blend
 *.blend[0-9]*
 *.mov
+!/assets/escape.mov
 __pycache__/
 *.py[cod]
 .env
