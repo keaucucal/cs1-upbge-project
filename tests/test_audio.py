@@ -83,31 +83,34 @@ class RoundAudioTests(unittest.TestCase):
         # Footsteps are sped up for brisk walking
         self.assertGreater(self.audio._load('player_foot').rate, 1.3)
         self.assertGreater(self.audio._load('ghost_foot').rate, 1.3)
-        # Ghost footsteps trimmed past 5s leading silence
-        self.assertGreaterEqual(self.audio._load('ghost_foot').limits[0], 5.0)
+        # Ghost footsteps trimmed past 5s leading silence into a dense loop (<= 2.5s span)
+        ghost_limits = self.audio._load('ghost_foot').limits
+        self.assertGreaterEqual(ghost_limits[0], 5.0)
+        self.assertLessEqual(ghost_limits[1] - ghost_limits[0], 2.5)
         # Click trimmed past 2.3s leading silence
         self.assertGreaterEqual(self.audio._load('ui_click').limits[0], 2.3)
 
-    def test_proximity_heartbeat_starts_under_10m_and_accelerates_and_louder_closer(self):
-        # >= 10m: no heartbeat
-        self.audio.sync_state('playing', 'delta', now=0.0, ghost_moving=False, ghost_distance=10.0)
+    def test_proximity_heartbeat_starts_under_15m_and_accelerates_and_louder_closer(self):
+        # >= 15m: no heartbeat
+        self.audio.sync_state('playing', 'delta', now=0.0, ghost_moving=False, ghost_distance=15.0)
         self.assertIsNone(self.audio.heartbeat_handle)
-        self.audio.sync_state('playing', 'delta', now=1.0, ghost_moving=True, ghost_distance=14.5)
+        self.audio.sync_state('playing', 'delta', now=1.0, ghost_moving=True, ghost_distance=18.5)
         self.assertIsNone(self.audio.heartbeat_handle)
 
-        # 8.0m (even if ghost is frozen / not moving!): slow soft heartbeat
-        self.audio.sync_state('playing', 'delta', now=2.0, ghost_moving=False, ghost_distance=8.0)
+        # 12.0m (even if ghost is frozen / not moving!): soft heartbeat at 2x base_gain (0.60)
+        self.audio.sync_state('playing', 'delta', now=2.0, ghost_moving=False, ghost_distance=12.0)
         self.assertIsNotNone(self.audio.heartbeat_handle)
         self.assertEqual(self.audio.heartbeat_handle.loop_count, -1)
-        vol_8m = self.audio.heartbeat_handle.volume
-        pitch_8m = self.audio.heartbeat_handle.pitch
+        self.assertAlmostEqual(self.audio.heartbeat_handle.sound.gain, 0.60, places=3)
+        vol_12m = self.audio.heartbeat_handle.volume
+        pitch_12m = self.audio.heartbeat_handle.pitch
 
         # 2.0m: significantly louder AND faster pitch!
         self.audio.sync_state('playing', 'delta', now=3.0, ghost_moving=False, ghost_distance=2.0)
         vol_2m = self.audio.heartbeat_handle.volume
         pitch_2m = self.audio.heartbeat_handle.pitch
-        self.assertGreater(vol_2m, vol_8m * 2.5)
-        self.assertGreater(pitch_2m, pitch_8m + 0.5)
+        self.assertGreater(vol_2m, vol_12m * 2.5)
+        self.assertGreater(pitch_2m, pitch_12m + 0.5)
 
         # Safe room -> heartbeat stops immediately
         self.audio.sync_state('playing', 'office', now=4.0, ghost_moving=False, ghost_distance=2.0)
@@ -142,17 +145,26 @@ class RoundAudioTests(unittest.TestCase):
         self.assertIsNone(self.audio.ghost_foot_handle)
 
         # Walking + ghost far away chasing -> both loop, ghost attenuated
-        self.audio.sync_state('playing', 'delta', now=1.0, player_moving=True, ghost_moving=True, ghost_distance=20.0)
+        self.audio.sync_state('playing', 'delta', now=1.0, player_moving=True, player_sprinting=False, ghost_moving=True, ghost_distance=20.0)
         self.assertIsNotNone(self.audio.player_foot_handle)
         self.assertEqual(self.audio.player_foot_handle.loop_count, -1)
+        self.assertAlmostEqual(self.audio.player_foot_handle.pitch, 1.0, places=3)
         self.assertIsNotNone(self.audio.ghost_foot_handle)
         far_vol = self.audio.ghost_foot_handle.volume
 
-        # Ghost closer -> louder footsteps
-        self.audio.sync_state('playing', 'delta', now=2.0, player_moving=False, ghost_moving=True, ghost_distance=3.0)
+        # Sprinting -> faster footstep pitch
+        self.audio.sync_state('playing', 'delta', now=1.5, player_moving=True, player_sprinting=True, ghost_moving=True, ghost_distance=20.0)
+        self.assertAlmostEqual(self.audio.player_foot_handle.pitch, self.ra.PLAYER_SPRINT_FOOT_PITCH, places=3)
+
+        # Ghost closer -> louder footsteps, and pitch scales with configured ghost speed
+        self.audio.sync_state('playing', 'delta', now=2.0, player_moving=False, ghost_moving=True, ghost_distance=3.0, ghost_speed=4.6)
         self.assertIsNone(self.audio.player_foot_handle)
         self.assertGreater(self.audio.ghost_foot_handle.volume, far_vol)
         self.assertAlmostEqual(self.audio.ghost_foot_handle.volume, self.ra.ghost_distance_gain(3.0) * eff, places=3)
+        self.assertAlmostEqual(self.audio.ghost_foot_handle.pitch, 1.0, places=3)
+
+        self.audio.sync_state('playing', 'delta', now=2.5, player_moving=False, ghost_moving=True, ghost_distance=3.0, ghost_speed=6.9)
+        self.assertGreater(self.audio.ghost_foot_handle.pitch, 1.3)
 
         # Ghost frozen or in safe room -> ghost footsteps stop immediately
         self.audio.sync_state('playing', 'office', now=3.0, player_moving=True, ghost_moving=True, ghost_distance=3.0)
@@ -189,9 +201,10 @@ class RoundAudioTests(unittest.TestCase):
         self.clock = 20.0
         self.assertTrue(self.audio.play_sfx('escape'))
         eh = self.audio.active_escape[0]
-        self.audio.sync_state('escape_fade', 'delta', now=21.025)
-        self.assertLess(eh.volume, eff)
-        self.audio.sync_state('outro', 'delta', now=21.25)
+        self.audio.sync_state('success', 'delta', now=21.0)
+        self.assertEqual(eh.status, 1)
+        self.assertIsNotNone(self.audio.active_escape)
+        self.audio.sync_state('title', 'delta', now=22.0)
         self.assertEqual(eh.status, 0)
         self.assertIsNone(self.audio.active_escape)
 

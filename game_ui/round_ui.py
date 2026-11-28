@@ -30,6 +30,7 @@ BUTTONS = {
         ("camera", (112, 386, 390, 62)),
         ("crosshair", (112, 460, 390, 62)),
         ("volume_menu", (112, 534, 390, 56)),
+        ("ghost_speed_menu", (112, 602, 390, 56)),
     ),
     SUCCESS: (("menu", (509, 404, 262, 62)),),
     FAILURE: (
@@ -47,6 +48,20 @@ VOLUME_CONTROLS = (
     ("vol_up", (652, 518, 76, 44)),
     ("vol_mute", (738, 518, 114, 44)),
     ("vol_test", (862, 518, 68, 44)),
+)
+
+GHOST_SPEED_MIN = 2.5
+GHOST_SPEED_MAX = 8.0
+GHOST_SPEED_DEFAULT = 4.6
+GHOST_SPEED_STEP = 0.5
+GHOST_SPEED_PANEL_RECT = (536, 386, 424, 204)
+GHOST_SPEED_SLIDER_RECT = (566, 464, 364, 28)
+GHOST_SPEED_CONTROLS = (
+    ("gs_close", (918, 396, 32, 30)),
+    ("gs_slider", GHOST_SPEED_SLIDER_RECT),
+    ("gs_down", (566, 518, 86, 44)),
+    ("gs_up", (662, 518, 86, 44)),
+    ("gs_reset", (758, 518, 172, 44)),
 )
 
 
@@ -133,8 +148,8 @@ def begin_escape(scene):
     escape_runtime.set_gameplay_paused(scene, True)
     audio = get_audio(scene)
     if audio is not None:
+        audio.stop_oneshots()
         audio.sync_state(ESCAPE_FADE, game.view().scene)
-        audio.play_sfx('escape')
     return True
 
 
@@ -156,12 +171,19 @@ class RoundUI(bge.types.KX_PythonComponent):
         self.audio = round_audio.RoundAudio(audio_path, bge.logic.getRealTime)
         self.volume_menu_open = False
         self.dragging_volume = False
+        saved_gs = bge.logic.globalDict.get('ghost_pursuit_speed', GHOST_SPEED_DEFAULT)
+        self.ghost_speed = round(max(GHOST_SPEED_MIN, min(GHOST_SPEED_MAX, float(saved_gs))), 1)
+        bge.logic.globalDict['ghost_pursuit_speed'] = self.ghost_speed
+        self.object['ghost_pursuit_speed'] = self.ghost_speed
+        self.ghost_speed_menu_open = False
+        self.dragging_ghost_speed = False
         if hasattr(self.scene, 'onRemove'):
             self.scene.onRemove.append(self.close_camera)
             self.scene.onRemove.append(self.close_audio)
         self.movie = None
         self.intro_error = None
         self.shaders = None
+        self.item_textures = {}
         self.displayed_phase = None
         retry = bge.logic.globalDict.pop(RETRY_KEY, False)
         self.object[PHASE] = PLAYING if retry else TITLE
@@ -190,6 +212,7 @@ class RoundUI(bge.types.KX_PythonComponent):
             room = 'delta'
         phase = self.object.get(PHASE, TITLE)
         player_moving = bool(self.player.get('_player_moving', False)) if phase == PLAYING else False
+        player_sprinting = bool(self.player.get('_player_sprinting', False)) if phase == PLAYING else False
         ghost = self.scene.objects.get('Ghost')
         in_delta_play = (phase == PLAYING and room == 'delta')
         ghost_moving = bool(ghost is not None and ghost.get('state') == 'PURSUIT' and in_delta_play)
@@ -202,7 +225,9 @@ class RoundUI(bge.types.KX_PythonComponent):
                 ghost_dist = None
         self.audio.sync_state(
             phase, room, bge.logic.getRealTime(), self.movie,
-            player_moving=player_moving, ghost_moving=ghost_moving, ghost_distance=ghost_dist,
+            player_moving=player_moving, player_sprinting=player_sprinting,
+            ghost_moving=ghost_moving, ghost_distance=ghost_dist,
+            ghost_speed=getattr(self, 'ghost_speed', GHOST_SPEED_DEFAULT),
         )
 
     def poll_camera(self):
@@ -256,14 +281,48 @@ class RoundUI(bge.types.KX_PythonComponent):
         reticle = self.scene.objects.get('Reticle_UI')
         if reticle is not None:
             reticle.setVisible(playing, True)
+        escape_runtime.sync_handheld(self.scene, playing)
         bge.render.showMouse(not playing and phase not in (ESCAPE_FADE, OUTRO))
         self.displayed_phase = phase
+
+    def _enter_success(self):
+        self.object[PHASE] = SUCCESS
+        self.sync_phase()
+        self.sync_audio()
+        if getattr(self, 'audio', None) is not None:
+            self.audio.play_sfx('escape')
 
     def activate(self, action):
         if action == 'volume_menu' and self.object[PHASE] == TITLE:
             self.audio.play_sfx('ui_click')
             self.volume_menu_open = not self.volume_menu_open
             self.dragging_volume = False
+            self.ghost_speed_menu_open = False
+            self.dragging_ghost_speed = False
+            return
+        if action == 'ghost_speed_menu' and self.object[PHASE] == TITLE:
+            self.audio.play_sfx('ui_click')
+            self.ghost_speed_menu_open = not self.ghost_speed_menu_open
+            self.dragging_ghost_speed = False
+            self.volume_menu_open = False
+            self.dragging_volume = False
+            return
+        if action == 'gs_close':
+            self.audio.play_sfx('ui_click')
+            self.ghost_speed_menu_open = False
+            self.dragging_ghost_speed = False
+            return
+        if action == 'gs_down':
+            self._set_ghost_speed(self.ghost_speed - GHOST_SPEED_STEP)
+            self.audio.play_sfx('ui_click')
+            return
+        if action == 'gs_up':
+            self._set_ghost_speed(self.ghost_speed + GHOST_SPEED_STEP)
+            self.audio.play_sfx('ui_click')
+            return
+        if action == 'gs_reset':
+            self._set_ghost_speed(GHOST_SPEED_DEFAULT)
+            self.audio.play_sfx('ui_click')
             return
         if action == 'vol_close':
             self.audio.play_sfx('ui_click')
@@ -293,6 +352,8 @@ class RoundUI(bge.types.KX_PythonComponent):
             self.audio.play_sfx('ui_click')
             self.volume_menu_open = False
             self.dragging_volume = False
+            self.ghost_speed_menu_open = False
+            self.dragging_ghost_speed = False
             self.object['round_mode'] = action
             action = 'start'
         if action == "start":
@@ -334,6 +395,8 @@ class RoundUI(bge.types.KX_PythonComponent):
                 self.audio.play_sfx('ui_click')
             self.volume_menu_open = False
             self.dragging_volume = False
+            self.ghost_speed_menu_open = False
+            self.dragging_ghost_speed = False
             escape_runtime.reset(self.scene)
             self.object['capture_started'] = 0.0
             self.object['escape_fade_started'] = 0.0
@@ -369,6 +432,10 @@ class RoundUI(bge.types.KX_PythonComponent):
             for action, (bx, by, bw, bh) in VOLUME_CONTROLS:
                 if bx <= x < bx + bw and by <= y < by + bh:
                     return action
+        if phase == TITLE and self.ghost_speed_menu_open:
+            for action, (bx, by, bw, bh) in GHOST_SPEED_CONTROLS:
+                if bx <= x < bx + bw and by <= y < by + bh:
+                    return action
         for action, (bx, by, bw, bh) in BUTTONS[phase]:
             if bx <= x < bx + bw and by <= y < by + bh:
                 return action
@@ -379,6 +446,16 @@ class RoundUI(bge.types.KX_PythonComponent):
         ratio = max(0.0, min(1.0, (x - sx) / sw))
         self.audio.set_master_volume(ratio)
         self.sync_audio()
+
+    def _set_ghost_speed(self, speed):
+        self.ghost_speed = round(max(GHOST_SPEED_MIN, min(GHOST_SPEED_MAX, float(speed))), 1)
+        bge.logic.globalDict['ghost_pursuit_speed'] = self.ghost_speed
+        self.object['ghost_pursuit_speed'] = self.ghost_speed
+
+    def _set_ghost_speed_from_canvas_x(self, x):
+        sx, _sy, sw, _sh = GHOST_SPEED_SLIDER_RECT
+        ratio = max(0.0, min(1.0, (x - sx) / sw))
+        self._set_ghost_speed(GHOST_SPEED_MIN + ratio * (GHOST_SPEED_MAX - GHOST_SPEED_MIN))
 
     def update(self):
         self._update_step()
@@ -412,7 +489,8 @@ class RoundUI(bge.types.KX_PythonComponent):
                 except Exception as error:
                     self.movie = None
                     print('Escape movie playback error:', error)
-                    self.object[PHASE] = SUCCESS
+                    self._enter_success()
+                    return
                 self.sync_phase()
             return
         if self.object[PHASE] in (WAITING, CAMERA_FAULT):
@@ -458,20 +536,17 @@ class RoundUI(bge.types.KX_PythonComponent):
             return
         if phase == OUTRO:
             if self.movie is None:
-                self.object[PHASE] = SUCCESS
-                self.sync_phase()
+                self._enter_success()
                 return
             try:
                 if self.movie.update(bge.logic.getRealTime(), keys[bge.events.SPACEKEY].active):
                     self.movie = None
-                    self.object[PHASE] = SUCCESS
-                    self.sync_phase()
+                    self._enter_success()
             except Exception as error:
                 self.movie.close()
                 self.movie = None
                 print('Escape movie playback error:', error)
-                self.object[PHASE] = SUCCESS
-                self.sync_phase()
+                self._enter_success()
             return
         if phase == PLAYING:
             if keys[bge.events.MKEY].activated:
@@ -494,6 +569,13 @@ class RoundUI(bge.types.KX_PythonComponent):
                     self._set_volume_from_canvas_x(x)
                     return
                 self.dragging_volume = False
+        if phase == TITLE and self.ghost_speed_menu_open:
+            if self.dragging_ghost_speed:
+                if left_mouse.active:
+                    x, _y = self.mouse_canvas_pos()
+                    self._set_ghost_speed_from_canvas_x(x)
+                    return
+                self.dragging_ghost_speed = False
         if keys[bge.events.ENTERKEY].activated:
             self.activate(BUTTONS[phase][0][0])
         elif left_mouse.activated:
@@ -502,6 +584,10 @@ class RoundUI(bge.types.KX_PythonComponent):
                 self.dragging_volume = True
                 x, _y = self.mouse_canvas_pos()
                 self._set_volume_from_canvas_x(x)
+            elif action == 'gs_slider':
+                self.dragging_ghost_speed = True
+                x, _y = self.mouse_canvas_pos()
+                self._set_ghost_speed_from_canvas_x(x)
             elif action:
                 self.activate(action)
 
@@ -531,6 +617,25 @@ class RoundUI(bge.types.KX_PythonComponent):
             {"pos": self.vertices(rect), "texCoord": ((0, v0), (0, v1), (1, v0), (1, v1))},
         ).draw(shader)
 
+    def item_texture(self, item_id):
+        if item_id in self.item_textures:
+            return self.item_textures[item_id]
+        import bpy
+        import gpu
+        img = bpy.data.images.get(f'Delta Item Icon {item_id}')
+        tex = gpu.texture.from_image(img) if img is not None else None
+        self.item_textures[item_id] = tex
+        return tex
+
+    def image(self, texture, rect):
+        shader = self.shaders[1]
+        shader.bind()
+        shader.uniform_sampler("image", texture)
+        self.batch(
+            shader, "TRI_STRIP",
+            {"pos": self.vertices(rect), "texCoord": ((0, 1), (0, 0), (1, 1), (1, 0))},
+        ).draw(shader)
+
     def draw(self):
         import bpy
         import gpu
@@ -557,7 +662,7 @@ class RoundUI(bge.types.KX_PythonComponent):
             gpu.state.depth_test_set(depth)
             gpu.state.blend_set(blend)
 
-    def text(self, value, x, y, size=24, font=0):
+    def text(self, value, x, y, size=24, font=0, color=(0.94, 0.95, 0.96, 1)):
         import blf
         import gpu
         from mathutils import Matrix
@@ -569,7 +674,7 @@ class RoundUI(bge.types.KX_PythonComponent):
             gpu.matrix.load_projection_matrix(projection)
             blf.position(font, left + x * scale, height - top - y * scale, 0)
             blf.size(font, max(12, size * scale))
-            blf.color(font, 0.94, 0.95, 0.96, 1)
+            blf.color(font, *color)
             blf.draw(font, value)
 
     def draw_screen(self, phase):
@@ -629,14 +734,18 @@ class RoundUI(bge.types.KX_PythonComponent):
             color = (0.38, 0.18, 0.14, 1) if index == 0 else (0.14, 0.18, 0.20, 1)
             if action == 'volume_menu' and self.volume_menu_open:
                 color = (0.24, 0.30, 0.34, 1)
+            elif action == 'ghost_speed_menu' and self.ghost_speed_menu_open:
+                color = (0.24, 0.30, 0.34, 1)
             if action == hovered:
                 color = tuple(channel + 0.12 for channel in color[:3]) + (1,)
             self.rectangle(rect, color)
-            if action in ('crosshair', 'camera', 'volume_menu'):
+            if action in ('crosshair', 'camera', 'volume_menu', 'ghost_speed_menu'):
                 font = self._ui_font()
                 if action == 'volume_menu':
                     vol_text = '靜音' if self.audio.muted else f'{int(round(self.audio.master_volume * 100))}%'
                     self.text(f'音量設定：{vol_text}', x + 35, y + 36, 25, font)
+                elif action == 'ghost_speed_menu':
+                    self.text(f'鬼速設定：{self.ghost_speed:.1f} m/s', x + 35, y + 36, 25, font)
                 else:
                     self.text('攝影機模式開始' if action == 'camera' else '純準心模式開始', x + 35, y + 40, 28, font)
             else:
@@ -644,6 +753,8 @@ class RoundUI(bge.types.KX_PythonComponent):
 
         if phase == TITLE and self.volume_menu_open:
             self._draw_volume_panel(hovered)
+        elif phase == TITLE and self.ghost_speed_menu_open:
+            self._draw_ghost_speed_panel(hovered)
 
     def _ui_font(self):
         import blf
@@ -682,6 +793,40 @@ class RoundUI(bge.types.KX_PythonComponent):
                 continue
             bx, by, bw, bh = rect
             base = (0.36, 0.16, 0.14, 1.0) if (action == 'vol_mute' and self.audio.muted) else (0.15, 0.19, 0.22, 1.0)
+            if action == hovered:
+                base = tuple(c + 0.12 for c in base[:3]) + (1.0,)
+            self.rectangle(rect, base)
+            txt, ox, oy, sz = labels[action]
+            self.text(txt, bx + ox, by + oy, sz, font)
+
+    def _draw_ghost_speed_panel(self, hovered):
+        font = self._ui_font()
+        px, py, pw, ph = GHOST_SPEED_PANEL_RECT
+        self.rectangle((px - 2, py - 2, pw + 4, ph + 4), (0.67, 0.29, 0.19, 0.75))
+        self.rectangle(GHOST_SPEED_PANEL_RECT, (0.05, 0.07, 0.09, 0.94))
+        self.text('鬼移動速度', px + 26, py + 38, 26, font)
+        self.text(f'目前速度：{self.ghost_speed:.1f} m/s（走路 2.5 / 跑步 5.0）', px + 26, py + 70, 18, font)
+
+        sx, sy, sw, sh = GHOST_SPEED_SLIDER_RECT
+        ratio = max(0.0, min(1.0, (self.ghost_speed - GHOST_SPEED_MIN) / (GHOST_SPEED_MAX - GHOST_SPEED_MIN)))
+        self.rectangle((sx, sy + 8, sw, sh - 16), (0.18, 0.21, 0.24, 1.0))
+        fill_w = max(0, sw * ratio)
+        if fill_w > 0:
+            self.rectangle((sx, sy + 8, fill_w, sh - 16), (0.76, 0.34, 0.20, 1.0))
+        knob_x = sx + sw * ratio - 7
+        self.rectangle((knob_x, sy + 1, 14, sh - 2), (0.94, 0.92, 0.88, 1.0))
+
+        labels = {
+            'gs_close': ('×', 9, 23, 22),
+            'gs_down': ('-0.5', 22, 29, 20),
+            'gs_up': ('+0.5', 20, 29, 20),
+            'gs_reset': (f'恢復預設 ({GHOST_SPEED_DEFAULT:.1f})', 14, 29, 19),
+        }
+        for action, rect in GHOST_SPEED_CONTROLS:
+            if action == 'gs_slider':
+                continue
+            bx, by, bw, bh = rect
+            base = (0.15, 0.19, 0.22, 1.0)
             if action == hovered:
                 base = tuple(c + 0.12 for c in base[:3]) + (1.0,)
             self.rectangle(rect, base)

@@ -51,6 +51,13 @@ def build(output):
     image.name = 'Delta UI Labels'
     image.use_fake_user = True
     image.pack()
+    icons_dir = ROOT / 'game_ui' / 'icons'
+    if icons_dir.is_dir():
+        for icon_path in sorted(icons_dir.glob('*.png')):
+            icon_img = bpy.data.images.load(str(icon_path))
+            icon_img.name = f'Delta Item Icon {icon_path.stem}'
+            icon_img.use_fake_user = True
+            icon_img.pack()
     files = [ROOT / 'game_ui' / n for n in ('round_ui.py', 'escape_flow.py', 'escape_runtime.py', 'intro.py', 'round_camera.py', 'round_audio.py')]
     files += [ROOT / 'scripts' / n for n in ('ghost_pursuit_controller.py', 'character_controller_basic.py',
                                             'character_controller_first_person_camera.py')]

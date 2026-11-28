@@ -3,16 +3,21 @@ from game_ui.escape_flow import EscapeRound
 
 
 class OfficeFlowTests(unittest.TestCase):
-    def test_pickup_and_return_keeps_one_round_inventory(self):
+    def test_pickup_and_return_keeps_one_round_inventory_and_hotbar_order(self):
         game = EscapeRound()
         self.assertEqual(game.view().scene, 'delta')
+        self.assertIsNone(game.view().selected_item)
         self.assertIn('系辦', game.view().objective)
         game.interact('office_door')
         self.assertEqual(game.view().scene, 'office')
         game.interact('crowbar')
+        self.assertEqual(game.view().selected_item, 'crowbar')
         game.interact('key')
+        self.assertEqual(game.view().selected_item, 'key')
         game.interact('key')
-        self.assertEqual(game.view().inventory, ('key', 'crowbar'))
+        self.assertEqual(game.view().inventory, ('crowbar', 'key'))
+        self.assertEqual(game.cycle_slot(1), 'crowbar')
+        self.assertEqual(game.cycle_slot(-1), 'key')
         game.interact('room_return')
         self.assertEqual(game.view().spawn, 'office_door_outside')
         game.interact('office_door')
@@ -32,13 +37,15 @@ class OfficeFlowTests(unittest.TestCase):
         game.reset()
         self.assertEqual(game.view().scene, 'delta')
         self.assertEqual(game.view().inventory, ())
+        self.assertIsNone(game.view().selected_item)
         game.interact('office_door')
         self.assertEqual(game.view().available_pickups, ('key', 'crowbar'))
 
-    def test_prompt_is_available_only_in_matching_room(self):
+    def test_prompt_is_available_only_for_ready_targets_in_matching_room(self):
         game = EscapeRound()
         self.assertEqual(game.prompt('key'), '')
         self.assertEqual(game.prompt('office_door'), 'E 進入系辦')
+        self.assertEqual(game.prompt('power_door'), '')  # locked -> red glow only, no hover text
         game.interact('office_door')
         self.assertEqual(game.prompt('key'), 'E 拾取鑰匙')
         game.interact('key')
@@ -46,30 +53,49 @@ class OfficeFlowTests(unittest.TestCase):
 
 
 class PowerFlowTests(unittest.TestCase):
-    def test_power_door_requires_key_and_explains_condition(self):
+    def test_power_door_requires_held_key_and_only_shows_text_on_interact(self):
         game = EscapeRound()
-        self.assertIn('鑰匙', game.prompt('power_door'))
+        self.assertEqual(game.highlight_state('power_door'), 'locked')
+        self.assertEqual(game.prompt('power_door'), '')
         game.interact('power_door')
         self.assertEqual(game.view().scene, 'delta')
         self.assertIn('鑰匙', game.view().message)
         self.assertFalse(game.view().power_unlocked)
 
-    def test_key_unlocks_room_without_consumption(self):
+        # Owning key without holding it still shows red glow & blocks entry
+        game.interact('office_door')
+        game.interact('key')
+        game.interact('crowbar')  # auto-selects crowbar, NOT key
+        game.interact('room_return')
+        self.assertEqual(game.view().selected_item, 'crowbar')
+        self.assertEqual(game.highlight_state('power_door'), 'locked')
+        self.assertEqual(game.prompt('power_door'), '')
+        game.interact('power_door')
+        self.assertEqual(game.view().scene, 'delta')
+        self.assertIn('拿在手上', game.view().message)
+
+    def test_held_key_unlocks_room_without_consumption_and_stays_open(self):
         game = EscapeRound()
         game.interact('office_door')
         game.interact('key')
+        game.interact('crowbar')
         game.interact('room_return')
+        game.select_item('key')
+        self.assertEqual(game.highlight_state('power_door'), 'ready')
+        self.assertEqual(game.prompt('power_door'), 'E 進入配電室')
         game.interact('power_door')
         self.assertEqual(game.view().scene, 'power')
         self.assertEqual(game.view().spawn, 'power_inside')
         self.assertTrue(game.view().power_unlocked)
-        self.assertEqual(game.view().inventory, ('key',))
+        self.assertEqual(game.view().inventory, ('key', 'crowbar'))
         game.interact('room_return')
         self.assertEqual(game.view().spawn, 'power_door_outside')
+        game.select_item('crowbar')  # unlocked door no longer requires holding key
+        self.assertEqual(game.highlight_state('power_door'), 'ready')
         game.interact('power_door')
         self.assertEqual(game.view().scene, 'power')
 
-    def test_restored_power_survives_return_and_resets_with_new_round(self):
+    def test_restored_power_requires_held_fuse_and_consumes_it(self):
         game = EscapeRound()
         game.interact('power_panel')
         self.assertFalse(game.view().power_on)
@@ -77,8 +103,10 @@ class PowerFlowTests(unittest.TestCase):
         game.interact('key')
         game.interact('crowbar')
         game.interact('room_return')
+        game.select_item('key')
         game.interact('power_door')
-        self.assertIn('保險絲', game.prompt('power_panel'))
+        self.assertEqual(game.highlight_state('power_panel'), 'locked')
+        self.assertEqual(game.prompt('power_panel'), '')
         game.interact('power_panel')
         self.assertFalse(game.view().power_on)
         self.assertIn('保險絲', game.view().message)
@@ -86,15 +114,24 @@ class PowerFlowTests(unittest.TestCase):
         self.assertEqual(game.prompt('fuse'), 'E 拾取保險絲')
         game.interact('fuse')
         self.assertEqual(game.view().fuse, 'held')
+        self.assertEqual(game.view().selected_item, 'fuse')
         self.assertIn('fuse', game.view().inventory)
-        self.assertIn('恢復供電', game.prompt('power_panel'))
+        # Switching away from fuse locks power_panel again
+        game.select_item('key')
+        self.assertEqual(game.highlight_state('power_panel'), 'locked')
+        self.assertEqual(game.prompt('power_panel'), '')
         game.interact('power_panel')
+        self.assertFalse(game.view().power_on)
+        self.assertIn('拿在手上', game.view().message)
+        # Selecting fuse allows insertion and consumes fuse from hotbar
+        game.select_item('fuse')
+        self.assertIn('恢復供電', game.prompt('power_panel'))
         game.interact('power_panel')
         self.assertEqual(game.view().fuse, 'inserted')
         self.assertNotIn('fuse', game.view().inventory)
         self.assertTrue(game.view().power_on)
-        self.assertIn('實驗室', game.view().objective)
-        self.assertIn('已恢復', game.prompt('power_panel'))
+        self.assertIsNone(game.highlight_state('power_panel'))
+        self.assertEqual(game.prompt('power_panel'), '')
         game.interact('room_return')
         game.interact('power_door')
         self.assertTrue(game.view().power_on)
@@ -108,17 +145,17 @@ class PowerFlowTests(unittest.TestCase):
 
 
 class LabFlowTests(unittest.TestCase):
-    def test_lab_lists_both_missing_first_open_conditions(self):
+    def test_lab_lists_both_missing_first_open_conditions_on_interact(self):
         game = EscapeRound()
-        self.assertIn('供電', game.prompt('lab_door'))
-        self.assertIn('撬棍', game.prompt('lab_door'))
+        self.assertEqual(game.highlight_state('lab_door'), 'locked')
+        self.assertEqual(game.prompt('lab_door'), '')
         game.interact('lab_door')
         self.assertEqual(game.view().scene, 'delta')
         self.assertFalse(game.view().lab_open)
         self.assertIn('供電', game.view().message)
         self.assertIn('撬棍', game.view().message)
 
-    def test_lab_explains_only_remaining_condition(self):
+    def test_lab_explains_only_remaining_condition_on_interact(self):
         for with_power in (False, True):
             with self.subTest(with_power=with_power):
                 game = EscapeRound()
@@ -130,25 +167,35 @@ class LabFlowTests(unittest.TestCase):
                     game.interact('fuse')
                     game.interact('power_panel')
                     game.interact('room_return')
+                self.assertEqual(game.prompt('lab_door'), '')
                 game.interact('lab_door')
                 self.assertEqual(game.view().scene, 'delta')
                 self.assertFalse(game.view().lab_open)
                 missing, present = ('撬棍', '供電') if with_power else ('供電', '撬棍')
                 self.assertIn(missing, game.view().message)
                 self.assertNotIn(present, game.view().message)
-                self.assertIn(missing, game.prompt('lab_door'))
-                self.assertNotIn(present, game.prompt('lab_door'))
 
-    def test_open_lab_keeps_crowbar_and_survives_returns_until_new_round(self):
+    def test_open_lab_requires_held_crowbar_and_stays_open(self):
         game = EscapeRound()
         game.interact('office_door')
         game.interact('key')
         game.interact('crowbar')
         game.interact('room_return')
+        game.select_item('key')
         game.interact('power_door')
         game.interact('fuse')
         game.interact('power_panel')
         game.interact('room_return')
+        # Power is on & crowbar owned, but holding key -> locked
+        game.select_item('key')
+        self.assertEqual(game.highlight_state('lab_door'), 'locked')
+        self.assertEqual(game.prompt('lab_door'), '')
+        game.interact('lab_door')
+        self.assertFalse(game.view().lab_open)
+        self.assertIn('手持撬棍', game.view().message)
+
+        # Hold crowbar -> ready to pry open
+        game.select_item('crowbar')
         self.assertIn('開啟', game.prompt('lab_door'))
         game.interact('lab_door')
         self.assertEqual(game.view().scene, 'lab')
@@ -158,6 +205,7 @@ class LabFlowTests(unittest.TestCase):
         self.assertIn('USB', game.view().objective)
         game.interact('room_return')
         self.assertEqual(game.view().spawn, 'lab_door_outside')
+        game.select_item('key')  # already open -> no crowbar needed
         self.assertEqual(game.prompt('lab_door'), 'E 進入實驗室')
         game.interact('lab_door')
         self.assertTrue(game.view().lab_open)
@@ -181,12 +229,19 @@ class EscapeFlowTests(unittest.TestCase):
 
     def reach_lab(self):
         game = EscapeRound()
-        for target in ('office_door', 'key', 'crowbar', 'room_return',
-                       'power_door', 'fuse', 'power_panel', 'room_return', 'lab_door'):
-            game.interact(target)
+        game.interact('office_door')
+        game.interact('crowbar')
+        game.interact('key')
+        game.interact('room_return')
+        game.interact('power_door')
+        game.interact('fuse')
+        game.interact('power_panel')
+        game.interact('room_return')
+        game.select_item('crowbar')
+        game.interact('lab_door')
         return game
 
-    def test_usb_is_unplugged_from_computer_and_unlocks_exit_immediately(self):
+    def test_usb_is_unplugged_from_computer_and_unlocks_exit_when_held(self):
         game = self.reach_lab()
         self.assertEqual(game.view().usb, 'plugged')
         self.assertIn('usb', game.view().available_pickups)
@@ -194,7 +249,8 @@ class EscapeFlowTests(unittest.TestCase):
         game.interact('usb')
         game.interact('usb')
         self.assertEqual(game.view().usb, 'held')
-        self.assertEqual(game.view().inventory, ('key', 'crowbar', 'usb'))
+        self.assertEqual(game.view().selected_item, 'usb')
+        self.assertEqual(game.view().inventory, ('crowbar', 'key', 'usb'))
         self.assertNotIn('usb', game.view().available_pickups)
         self.assertTrue(game.view().exit_unlocked)
         self.assertIn('出口', game.view().objective)
@@ -204,8 +260,9 @@ class EscapeFlowTests(unittest.TestCase):
         self.assertEqual(game.view().usb, 'held')
         self.assertNotIn('usb', game.view().available_pickups)
 
-    def test_only_unlocked_designated_exit_finishes_and_new_round_resets_everything(self):
+    def test_only_held_usb_at_exit_finishes_and_new_round_resets_everything(self):
         game = EscapeRound()
+        self.assertEqual(game.prompt('exit'), '')
         game.interact('exit')
         self.assertIsNone(game.view().outcome)
         self.assertIn('USB', game.view().message)
@@ -214,6 +271,15 @@ class EscapeFlowTests(unittest.TestCase):
         game.interact('exit')
         self.assertIsNone(game.view().outcome)
         game.interact('room_return')
+        # Switch away from usb -> red glow, cannot escape until holding usb
+        game.select_item('key')
+        self.assertEqual(game.highlight_state('exit'), 'locked')
+        self.assertEqual(game.prompt('exit'), '')
+        game.interact('exit')
+        self.assertIsNone(game.view().outcome)
+        self.assertIn('拿在手上', game.view().message)
+        # Hold usb -> escape succeeds
+        game.select_item('usb')
         self.assertIn('USB', game.prompt('exit'))
         self.assertIn('逃脫', game.prompt('exit'))
         game.interact('exit')
@@ -226,6 +292,7 @@ class EscapeFlowTests(unittest.TestCase):
         self.assertFalse(view.exit_unlocked)
         self.assertEqual(view.usb, 'plugged')
         self.assertEqual(view.inventory, ())
+        self.assertIsNone(view.selected_item)
         self.assertFalse(view.power_on)
         self.assertFalse(view.power_unlocked)
         self.assertFalse(view.lab_open)
@@ -240,8 +307,8 @@ class EscapeFlowTests(unittest.TestCase):
         self.assertEqual(game.highlight_state('key'), 'ready')
         self.assertEqual(game.highlight_state('crowbar'), 'ready')
         self.assertEqual(game.highlight_state('room_return'), 'ready')
-        game.interact('key')
         game.interact('crowbar')
+        game.interact('key')
         self.assertIsNone(game.highlight_state('key'))
         self.assertIsNone(game.highlight_state('crowbar'))
         self.assertIn('地下室', game.view().objective)
@@ -258,6 +325,7 @@ class EscapeFlowTests(unittest.TestCase):
         self.assertIsNone(game.highlight_state('power_panel'))
         self.assertIn('一樓', game.view().objective)
         game.interact('room_return')
+        game.select_item('crowbar')
         self.assertEqual(game.highlight_state('lab_door'), 'ready')
         game.interact('lab_door')
         self.assertEqual(game.highlight_state('usb'), 'ready')

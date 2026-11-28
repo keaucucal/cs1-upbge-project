@@ -27,8 +27,9 @@ from mathutils import Vector, Matrix, Euler
 
 
 # -------- 參數設定 --------
-GHOST_PURSUIT_SPEED = 2.772      # 備援鬼追擊速度 (m/s)，實際執行時動態維持玩家速度的 1.1 倍
-GHOST_SPEED_MULTIPLIER = 1.1     # 鬼速永遠鎖定為玩家速度的 1.1 倍
+GHOST_PURSUIT_SPEED = 4.60       # 鬼預設獨立追擊速度 (m/s)，可於開始介面自由調整 (2.5~8.0)
+GHOST_SPEED_MIN = 2.50
+GHOST_SPEED_MAX = 8.00
 CAPTURE_XY_DISTANCE = 0.92       # 鬼(半徑0.38m)與圓柱玩家(半徑0.30m)水平外緣接觸即判定捕獲
 CAPTURE_Z_DISTANCE = 1.65        # 垂直高度容許差 (避免一樓隔著樓板抓到地下一樓)
 RETICLE_RAY_DISTANCE = 120.0     # 準心直視與互動射線最大距離 (公尺)
@@ -43,7 +44,7 @@ B1_CAR_CLEARANCE = 0.56          # 地下室廢車導航路徑點安全外推距
 WALK_ACTION_NAME = "Ghost_Walk"  # 鬼的 32 幀無縫循環走路動畫名稱
 WALK_ACTION_LENGTH = 32.0        # 走路動畫循環長度 (Frame 1 ~ 33)
 WALK_ACTION_BASE_FPS = 24.0      # 原始動畫影格率 (24 FPS)
-GHOST_STRIDE_CYCLE_METERS = 1.40 # 單次 32 幀左右步循環對應的實際邁步距離 (公尺)
+GHOST_STRIDE_CYCLE_METERS = 3.00 # 單次 32 幀左右步循環對應的 2.3m 高大鬼實際步幅 (公尺)
 WALK_ACTION_SPEED = 2.65         # 預設動畫播放倍率，起播時依鬼追擊速度自動校準避免滑步
 
 # 鏡頭閉眼追蹤 Sidecar (ADR-0003) 參數設定
@@ -412,10 +413,14 @@ def set_reticle_color(scene, rgba):
     reticle = scene.objects.get("Reticle_UI")
     if reticle is None:
         return
+    rgba_tuple = tuple(rgba)
+    if reticle.get("_last_reticle_color") == rgba_tuple:
+        return
+    reticle["_last_reticle_color"] = rgba_tuple
     try:
-        reticle.color = rgba
+        reticle.color = rgba_tuple
         if hasattr(reticle, "blenderObject") and reticle.blenderObject is not None:
-            reticle.blenderObject.color = rgba
+            reticle.blenderObject.color = rgba_tuple
     except Exception:
         pass
 
@@ -1105,14 +1110,13 @@ def _prevent_wall_climb_on_flat_floor(ghost, in_stair_mode):
 
 
 def _get_ghost_pursuit_speed(player):
-    """動態讀取玩家移動速度並維持 1.1 倍比例，後續調整人速時鬼速自動同步。"""
-    if player is not None and hasattr(player, "components"):
-        for comp in player.components:
-            ms = getattr(comp, "move_speed", None)
-            if ms is None or ms <= 0.0:
-                ms = getattr(comp, "base_move_speed", None)
-            if ms is not None and ms > 0.0:
-                return (ms * 60.0) * GHOST_SPEED_MULTIPLIER
+    """回傳鬼的獨立追擊速度 (m/s)，優先採用開始介面設定值，否則回傳預設值。"""
+    try:
+        override = bge.logic.globalDict.get("ghost_pursuit_speed")
+        if override is not None:
+            return max(GHOST_SPEED_MIN, min(GHOST_SPEED_MAX, float(override)))
+    except Exception:
+        pass
     return GHOST_PURSUIT_SPEED
 
 
@@ -1171,13 +1175,16 @@ def update_ghost_walk_animation(ghost, scene, is_moving, dt):
     was_playing = ghost.get("_walk_anim_playing", False)
     try:
         if is_moving:
-            if not was_playing or not arm.isPlayingAction(0):
-                saved_frame = ghost.get("_walk_frame", 1.0)
-                pursuit_mps = _get_ghost_pursuit_speed(scene.objects.get("player"))
-                anim_speed = max(
-                    1.8,
-                    (pursuit_mps / GHOST_STRIDE_CYCLE_METERS) * (WALK_ACTION_LENGTH / WALK_ACTION_BASE_FPS),
-                )
+            pursuit_mps = _get_ghost_pursuit_speed(scene.objects.get("player"))
+            anim_speed = max(
+                1.15,
+                min(3.20, (pursuit_mps / GHOST_STRIDE_CYCLE_METERS) * (WALK_ACTION_LENGTH / WALK_ACTION_BASE_FPS)),
+            )
+            prev_anim_speed = ghost.get("_walk_anim_speed", 0.0)
+            if not was_playing or not arm.isPlayingAction(0) or abs(anim_speed - prev_anim_speed) > 0.05:
+                saved_frame = arm.getActionFrame(0) if (was_playing and arm.isPlayingAction(0)) else ghost.get("_walk_frame", 1.0)
+                if not (1.0 <= saved_frame <= 33.0):
+                    saved_frame = 1.0
                 arm.playAction(
                     WALK_ACTION_NAME,
                     1.0,
@@ -1192,6 +1199,7 @@ def update_ghost_walk_animation(ghost, scene, is_moving, dt):
                 )
                 arm.setActionFrame(saved_frame, 0)
                 ghost["_walk_anim_playing"] = True
+                ghost["_walk_anim_speed"] = anim_speed
             else:
                 ghost["_walk_frame"] = arm.getActionFrame(0)
         else:
@@ -1311,14 +1319,18 @@ def update_reticle_circle_aspect(camera, scene):
     if reticle is None or camera is None:
         return
     try:
-        # 確保準心永遠平行於攝影機成像平面且無旋轉拉伸
-        reticle.localOrientation = Matrix.Identity(3)
-        reticle.localPosition = Vector((0.0, 0.0, -0.25))
         w = float(bge.render.getWindowWidth())
         h = float(bge.render.getWindowHeight())
         proj = camera.projection_matrix
         p00 = abs(float(proj[0][0]))
         p11 = abs(float(proj[1][1]))
+        aspect_key = (int(w), int(h), round(p00, 4), round(p11, 4))
+        if reticle.get("_last_aspect_key") == aspect_key:
+            return
+        reticle["_last_aspect_key"] = aspect_key
+        # 確保準心永遠平行於攝影機成像平面且無旋轉拉伸
+        reticle.localOrientation = Matrix.Identity(3)
+        reticle.localPosition = Vector((0.0, 0.0, -0.25))
         if w > 1.0 and h > 1.0 and p00 > 1e-5 and p11 > 1e-5:
             # 在 LETTERBOX / EXTEND 模式下，P[0][0] 與 P[1][1] 之比即為視景體長寬比
             # 若 P[0][0]*w != P[1][1]*h，透過 X 軸縮放補償使其在螢幕像素空間為 1:1 正圓

@@ -19,14 +19,16 @@ SOUND_SPECS = {
     'escape': ('逃脫音效.mp4', 0.65, 0.10, 7.50, 1.0),                 # -24.7 dBFS
     'usb_unplug': ('Windows 10 USB Cable Plug_Unplug Sound Effect_128k.mp3', 1.95, 4.10, 4.75, 1.0),  # 2nd half only
     'player_foot': ('脚步声_128k.m4a', 1.45, 0.38, 4.65, 1.45),        # 1.45x urgent brisk footsteps (-28.0 dBFS)
-    'ghost_foot': ('鬼 腳步.mp3', 3.60, 5.50, 21.40, 1.40),            # trimmed past 5.5s silence, 1.40x urgent chase
-    'heartbeat': ('Heartbeat Sound Effect_128k.mp3', 0.30, 0.14, 3.89, 1.0),  # 3 exact 1.25s lub-dub cycles (-26 dBFS max)
+    'ghost_foot': ('鬼 腳步.mp3', 3.60, 8.30, 10.30, 1.45),            # dense 4-step 2.0s loop, ~2.9 steps/s at default speed
+    'heartbeat': ('Heartbeat Sound Effect_128k.mp3', 0.60, 0.14, 3.89, 1.0),  # 2x gain, 3 exact 1.25s lub-dub cycles
     'pickup': ('Item Pick up (Counter Strike Source) - Sound Effect for editing_128k.mp3', 1.35, 0.21, 0.72, 1.0),
     'ui_click': ('Click Sound Effect_128k.mp3', 0.72, 2.34, 2.55, 1.0),       # trimmed 0.21s instant click
 }
 
-HEARTBEAT_MAX_DISTANCE = 10.0
+HEARTBEAT_MAX_DISTANCE = 15.0
 HEARTBEAT_MIN_DISTANCE = 1.2
+PLAYER_SPRINT_FOOT_PITCH = 1.28
+GHOST_FOOT_REF_SPEED = 4.6
 
 MOVIE_BASE_GAIN = {
     'intro': 0.55,   # opening.mp4 raw -18.9 dBFS -> -24.1 dBFS
@@ -268,7 +270,8 @@ class RoundAudio:
             pass
 
     def sync_state(self, phase, room, now=None, movie=None,
-                   player_moving=False, ghost_moving=False, ghost_distance=None):
+                   player_moving=False, player_sprinting=False, ghost_moving=False, ghost_distance=None,
+                   ghost_speed=None):
         """Synchronize looping BGM, room static, footsteps, fade-outs, and cutscene volume."""
         now = self.clock() if now is None else now
         eff = self.effective_volume
@@ -296,11 +299,16 @@ class RoundAudio:
             self._stop_handle(self.noise_handle)
             self.noise_handle = None
 
-        # 3. Brisk player footsteps while walking on ground during active play
+        # 3. Brisk player footsteps while walking/sprinting on ground during active play
         p_foot = bool(phase == 'playing' and player_moving)
         self._last_player_moving = p_foot
         if p_foot:
             self.player_foot_handle = self._ensure_loop(self.player_foot_handle, 'player_foot', eff)
+            if self.player_foot_handle is not None:
+                try:
+                    self.player_foot_handle.pitch = PLAYER_SPRINT_FOOT_PITCH if player_sprinting else 1.0
+                except Exception:
+                    pass
         else:
             self._stop_handle(self.player_foot_handle)
             self.player_foot_handle = None
@@ -310,6 +318,12 @@ class RoundAudio:
         self._last_ghost_scale = g_scale
         if g_scale > 0.0:
             self.ghost_foot_handle = self._ensure_loop(self.ghost_foot_handle, 'ghost_foot', g_scale * eff)
+            if self.ghost_foot_handle is not None:
+                g_pitch = 1.0 if ghost_speed is None else max(0.75, min(1.45, float(ghost_speed) / GHOST_FOOT_REF_SPEED))
+                try:
+                    self.ghost_foot_handle.pitch = g_pitch
+                except Exception:
+                    pass
         else:
             self._stop_handle(self.ghost_foot_handle)
             self.ghost_foot_handle = None
@@ -347,21 +361,12 @@ class RoundAudio:
                 except Exception:
                     pass
 
-        # 6. Escape door SFX smooth fade-out into escape.mov (0.85s..1.20s), cut immediately in outro
+        # 6. Escape SFX plays upon entering SUCCESS screen; stop when leaving SUCCESS
         if self.active_escape is not None:
             handle, started, gain = self.active_escape
-            elapsed = max(0.0, now - started)
-            if phase != 'escape_fade' or not self._handle_active(handle) or elapsed >= ESCAPE_FADE_END:
+            if phase != 'success' or not self._handle_active(handle):
                 self._stop_handle(handle)
                 self.active_escape = None
-            else:
-                fade = 1.0
-                if elapsed > ESCAPE_FADE_START:
-                    fade = max(0.0, 1.0 - (elapsed - ESCAPE_FADE_START) / (ESCAPE_FADE_END - ESCAPE_FADE_START))
-                try:
-                    handle.volume = gain * fade * eff
-                except Exception:
-                    pass
 
         # 7. Cutscene audio volume sync
         self.sync_movie_volume(movie, phase)

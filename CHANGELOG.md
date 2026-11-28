@@ -4,6 +4,43 @@
 
 ---
 
+## [2026-11-28 ~ 2026-11-29] 60 FPS 效能大優化、暗區補光、體力跑步、Minecraft 手持道具欄、碰撞修復與開始介面鬼速設定
+
+> 本階段完整各版副本實測數據與變更對照另詳見 [`artifacts/VERSION_LOG.md`](./artifacts/VERSION_LOG.md)。`.blend` 成品遵循 `.gitignore` 不入版控，組員可從 `鬼_動補_1119.blend` 執行 `game_ui/build_ghost_scene.py` 完整重現最新可遊玩檔案。
+
+### ✨ 新增功能 (Features)
+- **動態置中手持道具欄與第一人稱 3D 手持視角（[ADR 0016](./docs/adr/0016-handheld-item-hotbar-and-outro-audio-timing.md)）**：
+  - 畫面最下方正中央新增動態道具欄（初始完全隱藏，隨拾取道具逐格展開並維持水平置中，消耗型道具使用後縮格或隱藏），**僅限滑鼠滾輪循環切換**（不綁定數字鍵 `1..9`），並移除左上角舊持有清單。
+  - 於攝影機右下角掛載無碰撞第一人稱 3D 手持道具（含移動／跑步晃動、`0.18s` 掏出上升動畫與局部無陰影微補光）及 `128×128` 離線烘焙道具圖示（`game_ui/icons/{key,crowbar,fuse,usb}.png`，由 `scripts/bake_item_icons.py` 產製），同時提供 `ITEM_REGISTRY` 便於日後擴充新道具。
+  - 指定物件改為「須手持該道具才可互動」（鑰匙開配電室門、鐵撬撬實驗室門、保險絲修配電箱、USB 離開正門；重複型工具不消耗，已解鎖門後續進出免重複手持），未手持或缺少前置條件時準心指向僅顯示紅光暈，按下 `E` 才於畫面中央彈出提示 2.5 秒。
+- **獨立三檔速度、體力條與 `Ctrl` 跑步／力竭鎖定（[ADR 0015](./docs/adr/0015-decoupled-speeds-sprint-stamina-and-heartbeat.md)、[ADR 0017](./docs/adr/0017-collision-ceilings-stair-exit-and-ghost-speed-ui.md)）**：
+  - 取消鬼速與玩家速度之固定比例綁定；預設**走路 `2.52 m/s`**、**鬼預設 `4.60 m/s`**、**跑步 `5.00 m/s`**（跑步微 > 預設鬼 > 走路）。
+  - 按住 `Ctrl` 且實際移動時消耗體力加速跑步（滿體力連續跑 `3.0 秒`，停跑 `0.8 秒` 後啟動回復、`10.0 秒` 從 `0%` 回滿；站立不動不扣體力）；體力見底進入力竭鎖定直到完全回復至 `100%` 前僅能走路，跑步時同步拉寬鏡頭視野並提高玩家腳步聲音調。
+  - 畫面底部置中（`y=636`，道具欄正上方）顯示半透明體力條：灰色框線、有能量時白色填充、力竭期間深紅閃爍並標示「體力耗盡」，滿體力閒置後自動淡出。
+- **開始介面「鬼速設定」面板（[ADR 0017](./docs/adr/0017-collision-ceilings-stair-exit-and-ghost-speed-ui.md)）**：
+  - 主選單左排新增「`鬼速設定：4.6 m/s`」按鈕，點開右側滑桿面板可在 **`2.5 ~ 8.0 m/s`** 間自由微調（支援滑桿拖曳、`-0.5` / `+0.5` 與「恢復預設 (4.6)」），即時套用至鬼追擊速度、走路動畫速率與腳步聲節奏。
+- **暗區微弱補光與門口指示燈**：
+  - 為 1F 西側走廊、系辦門口、B1 配電室門口與西南轉角加入極微弱無陰影補光與門頭指示壁燈，並微幅提升 `World` 底光（保持配電室內部原燈光不變）。
+- **演出與音效細部調校**：
+  - 近距離心跳最大觸發距離擴大 1.5 倍（`15.0m`）、基礎增益加倍；保留逃脫離開大門後的 `1.2s` 暗屏過場（`ESCAPE_FADE`）再播放 `assets/escape.mov`（`OUTRO`），通關音效延後至動畫結束或按 `SPACE` 跳過進入 `SUCCESS` 畫面時播放。
+  - 調校 `Ghost_Walk` 單輪迴步幅（`GHOST_STRIDE_CYCLE_METERS = 3.00`）使預設鬼速下走路動畫由 `4.38x` 降至自然的 **`2.044x`**；將 `鬼 腳步.mp3` 精簡裁切為密集連續 4 步循環（`8.30~10.30s`、`1.45x` 速），且音調隨設定鬼速動態縮放（`0.75x ~ 1.45x`）。
+
+### ⚡ 效能優化 (Performance)
+- **台達主空間靜態分區合併與 Eevee Next 預算最佳化（[ADR 0014](./docs/adr/0014-delta-mesh-consolidation-and-eevee-perf-budget.md)）**：
+  - 依樓層與南北半場（`B1`、`1F_North`、`1F_South`、`Upper`）合併靜態網格為空間分區，場景物件總數由 `2,658` 降至 **`163`**（減少 93.9%）；關閉 `Fast GI` 與 `VSync`、精簡即時陰影燈（`63 -> 16`）、實作主／副空間雙向物件與燈光能量剔除、快取準心與手持物件／補光屬性更新，實機幀率由 `25.07 FPS` 提升至 **`59.97 FPS`**（`avg 16.67 ms`、`p95 16.91 ms`），連帶消除準心指到互動物件時的掉幀卡頓。
+
+### 🐛 錯誤修復 (Bug Fixes)
+- **徹底修復 UPBGE 0.50 按 `P` 啟動偶發閃退（`EXCEPTION_ACCESS_VIOLATION`）**：在靜態網格合併流程與 `sanitize_scene_meshes()` 中清除原始廢車／植物模型遺留的約 `82.5 萬` 個無面懸空孤立頂點、移除多餘 `UV貼圖` 圖層、補齊 `None` 材質槽並歸零外框越界 `material_index`，連續多次啟動測試 0 閃退。
+- **移除地下一樓樓梯空氣牆**：移除原場景不可見的 `Stairwell_Railing_Guard`，讓玩家可從地下室樓梯開放側面直接跳上樓梯（可見金屬欄杆 `V5_Return_Walkway_Guards` 維持實體碰撞）。
+- **修復凸起物起跳穿透天花板**：將一樓全部 756 塊天花板／二樓樓板（`SM_Bld_Ceiling_*`、`SM_Bld_Floor_Concrete_*`）與副空間大型水平樓板及輕鋼架天花板磚改為 `STATIC` 並併入靜態碰撞分區，站在石台階等高處起跳時會正確頂到天花板。
+- **移除樓梯間無意義 EXIT 招牌**：清除 `V5_EXIT_Basement_Entry`、`V5_EXIT_Middle_Door`、`V5_EXIT_Main` 三面 EXIT 招牌與 4 盞對應綠光燈（僅保留正門逃脫出口的 `Main exit lightbox`），並於實驗室門解鎖後隱藏封門木板。
+
+### 📚 文件與測試 (Docs & Tests)
+- 更新 [GLOSSARY.md](./GLOSSARY.md)，新增 [ADR 0014](./docs/adr/0014-delta-mesh-consolidation-and-eevee-perf-budget.md)、[ADR 0015](./docs/adr/0015-decoupled-speeds-sprint-stamina-and-heartbeat.md)、[ADR 0016](./docs/adr/0016-handheld-item-hotbar-and-outro-audio-timing.md)、[ADR 0017](./docs/adr/0017-collision-ceilings-stair-exit-and-ghost-speed-ui.md) 與 [artifacts/VERSION_LOG.md](./artifacts/VERSION_LOG.md)。
+- 新增 [tests/test_stamina.py](./tests/test_stamina.py)，更新 [game_ui/test_escape_flow.py](./game_ui/test_escape_flow.py) 與 [tests/test_audio.py](./tests/test_audio.py)，全部 **25/25** 單元測試通過。
+
+---
+
 ## [2026-11-19] 新增鏡頭動作捕捉閉眼解除結凍機制（獨立背景 Sidecar + UDP）
 
 ### ✨ 新增功能 (Features)

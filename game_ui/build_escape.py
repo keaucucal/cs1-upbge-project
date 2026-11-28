@@ -236,6 +236,8 @@ def build_hull_outline(name, source_objs, room, target_id, inflate=0.008):
         if v.normal.length > 1e-5:
             v.co += v.normal.normalized() * inflate
     bmesh.ops.reverse_faces(bm, faces=bm.faces)
+    for f in bm.faces:
+        f.material_index = 0
     mat = _highlight_mat('Escape_Hull_Glow_Mat', backface_cull=True)
     obj = _make_mesh_obj(name, bm, [mat], location=(0.0, 0.0, 0.0), physics='NO_COLLISION')
     obj.color = (1.0, 0.90, 0.42, 1.0)
@@ -565,6 +567,106 @@ def build_pilot_lamp_prop(name, location, lit=True):
     return _make_mesh_obj(name, bm, [mat_body, mat_lens], location=location, physics='NO_COLLISION')
 
 
+def build_door_indicator_lamp(name, location, rot_z=0.0,
+                              lens_color=(0.95, 0.88, 0.68, 1.0),
+                              emission_strength=2.2,
+                              light_color=(0.95, 0.88, 0.72),
+                              light_energy=14.0, cutoff=7.0):
+    """Compact bulkhead indicator lamp above a doorway with a weak shadowless point light."""
+    mat_body = _weathered_mat(
+        'Prop_Lamp_Bezel',
+        [(0.24, (0.16, 0.055, 0.015, 1.0)), (0.50, (0.10, 0.11, 0.12, 1.0)),
+         (0.80, (0.16, 0.17, 0.18, 1.0))],
+        roughness_stops=((0.20, 0.92), (0.80, 0.48)),
+        metallic=0.75, noise_scale=18.0, detail_scale=130.0, bump_strength=0.28,
+    )
+    lens_mat_name = f'Prop_Door_Lamp_Lens_{name.replace(" ", "_")}'
+    mat_lens = _pbr_mat(
+        lens_mat_name, lens_color, roughness=0.22,
+        emission=lens_color, emission_strength=emission_strength,
+    )
+    bm = bmesh.new()
+    _add_box(bm, (0.0, 0.0, 0.0), (0.24, 0.06, 0.11), 0)
+    _add_box(bm, (0.0, 0.032, 0.0), (0.18, 0.025, 0.065), 1)
+    lamp_obj = _make_mesh_obj(
+        name, bm, [mat_body, mat_lens],
+        location=location, rot_z=rot_z, physics='NO_COLLISION',
+    )
+
+    light_data = bpy.data.lights.new(name + ' Light', type='POINT')
+    light_data.energy = light_energy
+    light_data.color = light_color
+    light_data.use_shadow = False
+    light_data.use_custom_distance = True
+    light_data.cutoff_distance = cutoff
+    light_data.shadow_soft_size = 0.18
+    light_obj = bpy.data.objects.new(name + ' Light', light_data)
+    bpy.context.scene.collection.objects.link(light_obj)
+    offset = Euler((0.0, 0.0, rot_z)).to_matrix() @ Vector((0.0, 0.32, -0.10))
+    light_obj.location = Vector(location) + offset
+    return lamp_obj, light_obj
+
+
+def add_subtle_fill_light(name, location, energy, color=(0.85, 0.90, 0.88), cutoff=10.0):
+    """Create a very weak shadowless fill light for pitch-black corridor blind spots."""
+    light_data = bpy.data.lights.new(name, type='POINT')
+    light_data.energy = energy
+    light_data.color = color
+    light_data.use_shadow = False
+    light_data.use_custom_distance = True
+    light_data.cutoff_distance = cutoff
+    light_data.shadow_soft_size = 0.35
+    light_obj = bpy.data.objects.new(name, light_data)
+    bpy.context.scene.collection.objects.link(light_obj)
+    light_obj.location = location
+    return light_obj
+
+
+def calibrate_dark_area_lighting():
+    """Gently lift pitch-black blind spots without touching power-room interior lights."""
+    world = bpy.context.scene.world
+    if world is not None and world.use_nodes:
+        bg = next((n for n in world.node_tree.nodes if n.type == 'BACKGROUND'), None)
+        if bg is not None:
+            bg.inputs[0].default_value = (0.052, 0.056, 0.062, 1.0)
+            bg.inputs[1].default_value = 0.20
+
+    build_door_indicator_lamp(
+        'Office door indicator lamp',
+        (21.20, -21.78, 5.62),
+        rot_z=0.0,
+        lens_color=(0.95, 0.88, 0.68, 1.0),
+        emission_strength=0.75,
+        light_color=(0.95, 0.90, 0.76),
+        light_energy=2.75,
+        cutoff=5.5,
+    )
+    add_subtle_fill_light(
+        'West corridor subtle fill',
+        (27.50, -20.30, 5.65),
+        energy=3.25,
+        color=(0.82, 0.88, 0.86),
+        cutoff=8.5,
+    )
+    build_door_indicator_lamp(
+        'Power door indicator lamp',
+        (21.44, -28.50, -0.20),
+        rot_z=-math.pi / 2,
+        lens_color=(1.0, 0.55, 0.14, 1.0),
+        emission_strength=0.90,
+        light_color=(1.0, 0.68, 0.30),
+        light_energy=3.75,
+        cutoff=6.0,
+    )
+    add_subtle_fill_light(
+        'B1 southwest subtle fill',
+        (25.00, -27.20, -0.35),
+        energy=2.5,
+        color=(0.82, 0.86, 0.90),
+        cutoff=7.5,
+    )
+
+
 def pickup_hitbox(identity, room, parts, center, size):
     """Move the existing assembled item into view; retain a generous physics target."""
     bpy.context.view_layer.update()
@@ -621,23 +723,43 @@ def _merge_static_batch(name, room, batch, physics_type):
     mat_idx = {}
     bm = bmesh.new()
     temp_meshes = []
+    fallback_mat = None
     for obj, world in batch:
         me = obj.data
         if not me or len(me.polygons) == 0:
             continue
         me_copy = me.copy()
         temp_meshes.append(me_copy)
-        if me_copy.uv_layers.active and me_copy.uv_layers.active.name != 'UVMap':
-            me_copy.uv_layers.active.name = 'UVMap'
+        if me_copy.uv_layers and me_copy.uv_layers.active:
+            active_uv = me_copy.uv_layers.active
+            if active_uv.name != 'UVMap':
+                existing = me_copy.uv_layers.get('UVMap')
+                if existing is not None and existing is not active_uv:
+                    existing.name = '_old_uv'
+                active_uv.name = 'UVMap'
+        extra_uvs = [a for a in me_copy.attributes
+                     if a.domain == 'CORNER' and a.data_type == 'FLOAT2' and a.name != 'UVMap']
+        for attr in extra_uvs:
+            try:
+                me_copy.attributes.remove(attr)
+            except Exception:
+                pass
         me_copy.transform(world)
         for poly in me_copy.polygons:
             idx = poly.material_index
             mat = me_copy.materials[idx] if idx < len(me_copy.materials) else None
+            if mat is None:
+                if fallback_mat is None:
+                    fallback_mat = _pbr_mat('Static_Fallback_Mat', (0.15, 0.15, 0.16, 1.0), roughness=0.85)
+                mat = fallback_mat
             if mat not in mat_idx:
                 mat_idx[mat] = len(mats)
                 mats.append(mat)
             poly.material_index = mat_idx[mat]
         bm.from_mesh(me_copy)
+    loose_verts = [v for v in bm.verts if not v.link_faces]
+    if loose_verts:
+        bmesh.ops.delete(bm, geom=loose_verts, context='VERTS')
     out_mesh = bpy.data.meshes.new(name)
     bm.to_mesh(out_mesh)
     bm.free()
@@ -701,7 +823,14 @@ def import_room(path, room, offset):
             dims = (max(p.x for p in pts) - min(p.x for p in pts),
                     max(p.y for p in pts) - min(p.y for p in pts),
                     max(p.z for p in pts) - min(p.z for p in pts))
-            if max(dims) >= 0.45 and min(dims) > 0.04 and not original.startswith('Quest_Box_'):
+            z_min = min(p.z for p in pts)
+            z_max = max(p.z for p in pts)
+            is_horizontal_slab = (
+                (dims[0] >= 1.5 and dims[1] >= 1.5 and (z_max >= 2.3 or z_min <= 0.15))
+                or (dims[0] >= 0.50 and dims[1] >= 0.50 and z_max >= 2.75)
+            )
+            if (max(dims) >= 0.45 and (min(dims) > 0.04 or is_horizontal_slab)
+                    and not original.startswith('Quest_Box_')):
                 collision_batch.append((obj, worlds[obj]))
             else:
                 visual_batch.append((obj, worlds[obj]))
@@ -861,10 +990,17 @@ def build_exit():
     build_exit_lightbox_prop('Main exit lightbox', (44.23, -12.50, 5.95))
     build_rect_rim_outline('Highlight_delta_exit', (44.23, -12.52, 4.45), 2.36, 2.36, 'Y', 'delta', 'exit', thickness=0.05)
 
-    # 移除 B1 樓梯出口東側誤導性的裝飾 EXIT 牌（背後本為實心磚牆，不再設置多餘鐵捲門）
-    misleading = bpy.data.objects.get('V5_EXIT_Garage')
-    if misleading is not None:
-        bpy.data.objects.remove(misleading, do_unlink=True)
+    # 移除隱形樓梯欄杆空氣牆，以及樓梯間與地下室無意義之 EXIT 招牌與綠光燈（僅保留正門逃脫燈箱）
+    for remove_name in (
+        'Stairwell_Railing_Guard',
+        'V5_EXIT_Garage', 'V5_EXIT_Garage_Glow',
+        'V5_EXIT_Basement_Entry', 'V5_EXIT_Basement_Entry_Glow',
+        'V5_EXIT_Middle_Door', 'V5_EXIT_Middle_Door_Glow',
+        'V5_EXIT_Main', 'V5_EXIT_Main_Glow',
+    ):
+        rm_obj = bpy.data.objects.get(remove_name)
+        if rm_obj is not None:
+            bpy.data.objects.remove(rm_obj, do_unlink=True)
 
     # 僅保留地下室北側車道斜坡的鏽化鐵捲門，防止玩家沿車道走出地圖邊界
     build_shutter_seal_prop('Basement exterior ramps sealed', (26.0, -6.6, -.5), (8.2, .45, 5.2), axis='Y')
@@ -904,6 +1040,256 @@ def build_intro_surface():
     return obj
 
 
+def consolidate_delta_static_meshes():
+    """Merge delta main-space static meshes into spatial chunks and tag delta members for culling."""
+    # 將 1F 全部天花板／2F 樓板由 NO_COLLISION 轉為 STATIC，確保從凸起物跳起時正確碰撞天花板
+    for obj in list(bpy.context.scene.objects):
+        if obj.type != 'MESH' or not obj.data or len(obj.data.polygons) == 0:
+            continue
+        if obj.game.physics_type != 'NO_COLLISION':
+            continue
+        if obj.name.startswith(('SM_Bld_Ceiling_', 'SM_Bld_Floor_Concrete_')):
+            pts = [obj.matrix_world @ Vector(v) for v in obj.bound_box]
+            z_min = min(p.z for p in pts)
+            z_max = max(p.z for p in pts)
+            if 4.5 <= z_min <= 7.0 and (z_max - z_min) <= 0.40:
+                obj.game.physics_type = 'STATIC'
+
+    keep_names = {
+        'Navmesh', 'Stairwell_Collision_Guards',
+        'Ghost', 'Ghost_Visual', 'Ghost_Upper_Hitbox', 'player', 'Reticle_UI',
+        'Delta Intro Surface', 'Basement exterior ramps sealed',
+        'Main exit lightbox', 'Office door indicator lamp', 'Power door indicator lamp',
+    }
+    batches = {}
+    to_remove = []
+    for obj in list(bpy.context.scene.objects):
+        if obj.type != 'MESH':
+            continue
+        if 'escape_room_member' in obj.game.properties or len(obj.game.properties) > 0:
+            continue
+        if obj.parent is not None or obj.modifiers or obj.animation_data is not None:
+            continue
+        if obj.game.sensors or obj.game.controllers or obj.game.components:
+            continue
+        if obj.game.physics_type not in ('STATIC', 'NO_COLLISION'):
+            continue
+        if obj.hide_render or obj.hide_viewport or obj.name in keep_names:
+            continue
+        if not obj.data or len(obj.data.polygons) == 0:
+            continue
+        pts = [obj.matrix_world @ Vector(v) for v in obj.bound_box]
+        cy = sum(p.y for p in pts) / 8.0
+        cz = sum(p.z for p in pts) / 8.0
+        if cz < 1.5:
+            bucket = 'B1'
+        elif cz >= 6.4:
+            bucket = 'Upper'
+        elif cy >= -30.0:
+            bucket = '1F_North'
+        else:
+            bucket = '1F_South'
+        batches.setdefault((bucket, obj.game.physics_type), []).append((obj, obj.matrix_world.copy()))
+        to_remove.append(obj)
+
+    for (bucket, phys), batch in batches.items():
+        suffix = 'Collision' if phys == 'STATIC' else 'Visual'
+        _merge_static_batch(f'delta::Static_{bucket}_{suffix}', 'delta', batch, phys)
+
+    if to_remove:
+        bpy.data.batch_remove(to_remove)
+
+    for name in (
+        'Office entrance', 'Power room entrance', 'Main exit lightbox',
+        'Basement exterior ramps sealed', 'Office door indicator lamp',
+        'Power door indicator lamp',
+    ):
+        prop_obj = bpy.data.objects.get(name)
+        if prop_obj is not None and 'escape_room_member' not in prop_obj.game.properties:
+            room_member(prop_obj, 'delta')
+
+    for obj in bpy.context.scene.objects:
+        if obj.type == 'LIGHT' and 'escape_room_member' not in obj.game.properties and obj.parent is None:
+            room_member(obj, 'delta')
+
+
+def optimize_eevee_and_lights():
+    """Tune Eevee Next settings and trim shadow-casting lights for smooth real-time FPS."""
+    scene = bpy.context.scene
+    ee = scene.eevee
+    ee.use_fast_gi = False
+    ee.taa_samples = 1
+    ee.use_taa_reprojection = False
+    ee.shadow_resolution_scale = 0.5
+    ee.shadow_step_count = 2
+    ee.volumetric_samples = 8
+    try:
+        ee.shadow_pool_size = '256'
+    except Exception:
+        pass
+    scene.game_settings.vsync = 'OFF'
+
+    hero_shadows = {
+        'V3_Entry',
+        'V3_Interior_00', 'V3_Interior_03', 'V3_Interior_06', 'V3_Interior_10',
+        'V3_Interior_14', 'V3_Interior_17', 'V3_Interior_21', 'V3_Interior_23',
+        'V3_Garage_00', 'V3_Garage_01', 'V3_Garage_02',
+        'office::First fluorescent',
+        'power::Weak ceiling fluorescent',
+        'lab::Weak fluorescent centre',
+        'lab::TA desk lamp practical',
+    }
+    for obj in scene.objects:
+        if obj.type != 'LIGHT':
+            continue
+        d = obj.data
+        if 'escape_handheld_light' in obj.game.properties:
+            d.use_shadow = False
+            continue
+        if obj.name in hero_shadows:
+            d.use_shadow = True
+            if hasattr(d, 'shadow_maximum_resolution'):
+                d.shadow_maximum_resolution = 0.025
+        else:
+            d.use_shadow = False
+            if d.type != 'SUN':
+                d.use_custom_distance = True
+                if obj.name.startswith('V3_Interior_'):
+                    d.cutoff_distance = 5.8
+                elif obj.name.startswith('V3_Garage_'):
+                    d.cutoff_distance = 10.0
+                elif obj.name == 'V5_Courtyard_Fill':
+                    d.cutoff_distance = 12.0
+                elif obj.name.startswith(('V4_Stair_Light_', 'V5_Middle_', 'V5_Lower_Fill', 'V5_EXIT_Garage_Glow')):
+                    d.cutoff_distance = 7.5
+                elif obj.name.startswith(('office::', 'power::', 'lab::')):
+                    d.cutoff_distance = 8.0
+
+
+HANDHELD_SPECS = {
+    'key': (1.55, (72.0, 22.0, -42.0), (0.19, -0.13, -0.35)),
+    'crowbar': (0.58, (18.0, 14.0, 38.0), (0.20, -0.15, -0.40)),
+    'fuse': (0.52, (16.0, 12.0, -48.0), (0.19, -0.13, -0.36)),
+    'usb': (1.10, (52.0, 18.0, -32.0), (0.19, -0.13, -0.34)),
+}
+
+
+def build_handheld_items():
+    """Build camera-parented 3D handheld models from pickup meshes for first-person display."""
+    cam = bpy.data.objects.get('player_camera_firstperson')
+    if cam is None:
+        return
+    pickups = {}
+    for obj in bpy.context.scene.objects:
+        if obj.type == 'MESH' and 'escape_pickup' in obj.game.properties and 'escape_hitbox' not in obj.game.properties:
+            item_id = obj.game.properties['escape_pickup'].value
+            pickups.setdefault(item_id, []).append(obj)
+
+    for item_id, parts in pickups.items():
+        if item_id not in HANDHELD_SPECS:
+            continue
+        scale_val, rot_deg, local_pos = HANDHELD_SPECS[item_id]
+        mats = []
+        mat_idx = {}
+        bm = bmesh.new()
+        temp_meshes = []
+        for src in parts:
+            me = src.data
+            if not me or len(me.polygons) == 0:
+                continue
+            me_copy = me.copy()
+            temp_meshes.append(me_copy)
+            if me_copy.uv_layers and me_copy.uv_layers.active:
+                active_uv = me_copy.uv_layers.active
+                if active_uv.name != 'UVMap':
+                    existing = me_copy.uv_layers.get('UVMap')
+                    if existing is not None and existing is not active_uv:
+                        existing.name = '_old_uv'
+                    active_uv.name = 'UVMap'
+            me_copy.transform(src.matrix_world)
+            for poly in me_copy.polygons:
+                idx = poly.material_index
+                mat = me_copy.materials[idx] if idx < len(me_copy.materials) else None
+                if mat not in mat_idx:
+                    mat_idx[mat] = len(mats)
+                    mats.append(mat)
+                poly.material_index = mat_idx[mat]
+            bm.from_mesh(me_copy)
+        if temp_meshes:
+            bpy.data.batch_remove(temp_meshes)
+        if len(bm.verts) == 0:
+            bm.free()
+            continue
+        coords = [v.co for v in bm.verts]
+        center = Vector((
+            (min(c.x for c in coords) + max(c.x for c in coords)) * 0.5,
+            (min(c.y for c in coords) + max(c.y for c in coords)) * 0.5,
+            (min(c.z for c in coords) + max(c.z for c in coords)) * 0.5,
+        ))
+        for v in bm.verts:
+            v.co = (v.co - center) * scale_val
+
+        mesh = bpy.data.meshes.new(f'Handheld_{item_id}_Mesh')
+        bm.normal_update()
+        bm.to_mesh(mesh)
+        bm.free()
+        for mat in mats:
+            mesh.materials.append(mat)
+
+        hh_obj = bpy.data.objects.new(f'Handheld_{item_id}', mesh)
+        bpy.context.scene.collection.objects.link(hh_obj)
+        hh_obj.parent = cam
+        hh_obj.location = local_pos
+        hh_obj.rotation_euler = tuple(math.radians(a) for a in rot_deg)
+        hh_obj.game.physics_type = 'NO_COLLISION'
+        property_value(hh_obj, 'escape_handheld_item', item_id)
+        property_value(hh_obj, 'handheld_base_pos', f'{local_pos[0]},{local_pos[1]},{local_pos[2]}')
+
+    light_data = bpy.data.lights.new('Handheld_Item_Fill_Light', type='POINT')
+    light_data.energy = 0.6
+    light_data.color = (0.95, 0.96, 1.0)
+    light_data.use_shadow = False
+    light_data.use_custom_distance = True
+    light_data.cutoff_distance = 0.85
+    light_data.shadow_soft_size = 0.08
+    light_obj = bpy.data.objects.new('Handheld_Item_Fill_Light', light_data)
+    bpy.context.scene.collection.objects.link(light_obj)
+    light_obj.parent = cam
+    light_obj.location = (0.14, -0.04, -0.18)
+    property_value(light_obj, 'escape_handheld_light', '1')
+
+
+def sanitize_scene_meshes():
+    """Remove loose vertices and clamp out-of-range material indices to prevent UPBGE mesh conversion crashes."""
+    seen = set()
+    cleaned_meshes = 0
+    removed_verts = 0
+    clamped_polys = 0
+    for obj in bpy.context.scene.objects:
+        if obj.type != 'MESH' or not obj.data or obj.data in seen:
+            continue
+        me = obj.data
+        seen.add(me)
+        if len(me.polygons) == 0:
+            continue
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        loose = [v for v in bm.verts if not v.link_faces]
+        if loose:
+            removed_verts += len(loose)
+            bmesh.ops.delete(bm, geom=loose, context='VERTS')
+            bm.normal_update()
+            bm.to_mesh(me)
+            cleaned_meshes += 1
+        bm.free()
+        max_idx = max(0, len(me.materials) - 1)
+        for poly in me.polygons:
+            if poly.material_index < 0 or poly.material_index > max_idx:
+                poly.material_index = 0
+                clamped_polys += 1
+    print(f'SANITIZE_MESHES: cleaned={cleaned_meshes}, removed_loose_verts={removed_verts}, clamped_polys={clamped_polys}', flush=True)
+
+
 def build(asset_root):
     build_office(Path(asset_root))
     build_power(Path(asset_root))
@@ -911,3 +1297,8 @@ def build(asset_root):
     build_usb(lab)
     build_exit()
     build_intro_surface()
+    calibrate_dark_area_lighting()
+    build_handheld_items()
+    consolidate_delta_static_meshes()
+    optimize_eevee_and_lights()
+    sanitize_scene_meshes()

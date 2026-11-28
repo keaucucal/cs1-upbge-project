@@ -2,6 +2,13 @@
 from dataclasses import dataclass
 from typing import Optional
 
+ITEM_REGISTRY = {
+    'key': {'label': '鑰匙', 'icon': 'key.png'},
+    'crowbar': {'label': '撬棍', 'icon': 'crowbar.png'},
+    'fuse': {'label': '保險絲', 'icon': 'fuse.png'},
+    'usb': {'label': 'USB', 'icon': 'usb.png'},
+}
+
 
 @dataclass(frozen=True)
 class RoundView:
@@ -18,6 +25,7 @@ class RoundView:
     exit_unlocked: bool
     outcome: Optional[str]
     fuse: str = 'absent'
+    selected_item: Optional[str] = None
 
 
 class EscapeRound:
@@ -30,6 +38,8 @@ class EscapeRound:
         self.scene = 'delta'
         self.spawn = 'delta_start'
         self.items = set()
+        self.hotbar = []
+        self.selected_index = -1
         self.message = ''
         self.power_unlocked = False
         self.power_on = False
@@ -39,27 +49,69 @@ class EscapeRound:
         self.exit_unlocked = False
         self.outcome = None
 
+    @property
+    def selected_item(self) -> Optional[str]:
+        if 0 <= self.selected_index < len(self.hotbar):
+            return self.hotbar[self.selected_index]
+        return None
+
+    def _grant_item(self, item_id: str):
+        if item_id not in self.hotbar:
+            self.hotbar.append(item_id)
+        self.selected_index = self.hotbar.index(item_id)
+
+    def _consume_item(self, item_id: str):
+        if item_id not in self.hotbar:
+            return
+        idx = self.hotbar.index(item_id)
+        self.hotbar.pop(idx)
+        if not self.hotbar:
+            self.selected_index = -1
+        elif self.selected_index >= len(self.hotbar):
+            self.selected_index = len(self.hotbar) - 1
+        elif idx < self.selected_index:
+            self.selected_index -= 1
+
+    def cycle_slot(self, delta: int) -> Optional[str]:
+        if not self.hotbar:
+            return None
+        self.selected_index = (self.selected_index + delta) % len(self.hotbar)
+        return self.selected_item
+
+    def select_item(self, item_id: str) -> bool:
+        if item_id in self.hotbar:
+            self.selected_index = self.hotbar.index(item_id)
+            return True
+        return False
+
     def interact(self, target):
         if self.outcome is not None:
             return self.view()
         if self.scene == 'delta' and target == 'exit':
-            if self.exit_unlocked:
+            if self.exit_unlocked and self.selected_item == 'usb':
                 self.outcome = 'success'
                 self.message = '逃脫成功'
+            elif self.exit_unlocked:
+                self.message = '請先將 USB 拿在手上才能從正門逃脫'
             else:
                 self.message = '需要從實驗室取得 USB 才能從正門逃脫'
         elif self.scene == 'delta' and target == 'lab_door':
-            if self.lab_open or not self.lab_requirements():
-                self.lab_open = True
+            if self.lab_open:
                 self.scene, self.spawn = 'lab', 'lab_inside'
                 self.message = '進入實驗室'
+            elif not self.lab_requirements():
+                self.lab_open = True
+                self.scene, self.spawn = 'lab', 'lab_inside'
+                self.message = '用撬棍撬開木板，進入實驗室'
             else:
                 self.message = '需要' + '、'.join(self.lab_requirements()) + '才能開啟實驗室'
         elif self.scene == 'delta' and target == 'power_door':
-            if self.power_unlocked or 'key' in self.items:
+            if self.power_unlocked or self.selected_item == 'key':
                 self.power_unlocked = True
                 self.scene, self.spawn = 'power', 'power_inside'
                 self.message = '進入配電室'
+            elif 'key' in self.hotbar:
+                self.message = '請先將鑰匙拿在手上才能開啟配電室'
             else:
                 self.message = '需要鑰匙才能進入配電室'
         elif self.scene == 'delta' and target == 'office_door':
@@ -70,22 +122,30 @@ class EscapeRound:
             self.message = '返回台達'
         elif self.scene == 'power' and target == 'fuse' and self.fuse == 'absent':
             self.fuse = 'held'
-            self.message = '取得保險絲，請放入指定位置'
+            self._grant_item('fuse')
+            self.message = '取得保險絲，請拿在手上放入指定位置'
         elif self.scene == 'power' and target == 'power_panel':
-            if self.fuse in ('held', 'inserted'):
+            if self.power_on:
+                self.message = '供電已恢復'
+            elif self.fuse == 'held' and self.selected_item == 'fuse':
                 self.fuse = 'inserted'
+                self._consume_item('fuse')
                 self.power_on = True
                 self.message = '保險絲已放入，供電已恢復'
+            elif self.fuse == 'held':
+                self.message = '請先將保險絲拿在手上才能放入'
             else:
                 self.message = '需要保險絲才能恢復供電'
         elif self.scene == 'lab' and target == 'usb' and self.usb == 'plugged':
             self.usb = 'held'
+            self._grant_item('usb')
             self.exit_unlocked = True
-            self.message = '已從電腦拔下 USB，立即前往台達正門出口逃脫'
+            self.message = '已從電腦拔下 USB，請拿在手上前往台達正門出口逃脫'
         elif self.scene == 'office' and target in ('key', 'crowbar'):
             if target not in self.items:
                 self.items.add(target)
-                self.message = '取得' + {'key': '鑰匙', 'crowbar': '撬棍'}[target]
+                self._grant_item(target)
+                self.message = '取得' + ITEM_REGISTRY[target]['label']
         return self.view()
 
     def finish(self, outcome):
@@ -99,13 +159,9 @@ class EscapeRound:
         return True
 
     def view(self):
-        inventory = tuple(item for item in ('key', 'crowbar') if item in self.items)
+        inventory = tuple(self.hotbar)
         pickups = tuple(item for item in ('key', 'crowbar')
                         if self.scene == 'office' and item not in self.items)
-        if self.fuse == 'held':
-            inventory += ('fuse',)
-        if self.usb == 'held':
-            inventory += ('usb',)
         if self.scene == 'power' and self.fuse == 'absent':
             pickups = ('fuse',)
         if self.scene == 'lab' and self.usb == 'plugged':
@@ -113,14 +169,14 @@ class EscapeRound:
         objective = ('前往系辦取得鑰匙與撬棍' if not ({'key', 'crowbar'} <= self.items)
                      else '使用鑰匙前往位於地下室的配電室，放入保險絲恢復供電')
         if self.power_on and 'crowbar' in self.items:
-            objective = '返回一樓，使用撬棍開啟實驗室入口'
+            objective = '返回一樓，手持撬棍開啟實驗室入口'
         if self.lab_open:
             objective = '在實驗室從助教電腦主機拔下 USB'
         if self.exit_unlocked:
-            objective = '已持有 USB，立即返回台達正門出口逃脫'
+            objective = '已持有 USB，手持 USB 前往台達正門出口逃脫'
         return RoundView(self.scene, self.spawn, inventory, pickups, objective, self.message,
                          self.power_unlocked, self.power_on, self.lab_open,
-                         self.usb, self.exit_unlocked, self.outcome, self.fuse)
+                         self.usb, self.exit_unlocked, self.outcome, self.fuse, self.selected_item)
 
     def highlight_state(self, target):
         """Return 'ready' (warm yellow/white glow), 'locked' (red glow), or None (no glow)."""
@@ -130,11 +186,11 @@ class EscapeRound:
             if target == 'office_door':
                 return 'ready'
             if target == 'power_door':
-                return 'ready' if (self.power_unlocked or 'key' in self.items) else 'locked'
+                return 'ready' if (self.power_unlocked or self.selected_item == 'key') else 'locked'
             if target == 'lab_door':
                 return 'ready' if (self.lab_open or not self.lab_requirements()) else 'locked'
             if target == 'exit':
-                return 'ready' if self.exit_unlocked else 'locked'
+                return 'ready' if (self.exit_unlocked and self.selected_item == 'usb') else 'locked'
             return None
         if target == 'room_return' and self.scene in ('office', 'power', 'lab'):
             return 'ready'
@@ -146,46 +202,41 @@ class EscapeRound:
             if target == 'power_panel':
                 if self.power_on:
                     return None
-                return 'ready' if self.fuse == 'held' else 'locked'
+                return 'ready' if (self.fuse == 'held' and self.selected_item == 'fuse') else 'locked'
         if self.scene == 'lab':
             if target == 'usb':
                 return 'ready' if self.usb == 'plugged' else None
         return None
 
     def lab_requirements(self):
-        return tuple(condition for condition, ready in
-                     (('恢復供電', self.power_on), ('撬棍', 'crowbar' in self.items))
-                     if not ready)
+        reqs = []
+        if not self.power_on:
+            reqs.append('恢復供電')
+        if 'crowbar' not in self.items:
+            reqs.append('撬棍')
+        elif self.selected_item != 'crowbar':
+            reqs.append('手持撬棍')
+        return tuple(reqs)
 
     def prompt(self, target):
-        if self.outcome is not None:
+        if self.outcome is not None or self.highlight_state(target) != 'ready':
             return ''
         if self.scene == 'delta' and target == 'exit':
-            return 'E 使用 USB 從正門逃脫' if self.exit_unlocked else 'E 正門出口（需要實驗室的 USB）'
-        if self.scene == 'power' and target == 'fuse' and self.fuse == 'absent':
+            return 'E 使用 USB 從正門逃脫'
+        if self.scene == 'power' and target == 'fuse':
             return 'E 拾取保險絲'
-        if self.scene == 'lab' and target == 'usb' and self.usb == 'plugged':
+        if self.scene == 'lab' and target == 'usb':
             return 'E 從電腦拔下 USB'
         if self.scene == 'delta' and target == 'lab_door':
-            if self.lab_open:
-                return 'E 進入實驗室'
-            missing = self.lab_requirements()
-            return ('E 實驗室（需要' + '、'.join(missing) + '）' if missing
-                    else 'E 用撬棍開啟實驗室')
+            return 'E 進入實驗室' if self.lab_open else 'E 用撬棍開啟實驗室'
         if self.scene == 'delta' and target == 'power_door':
-            return ('E 進入配電室' if self.power_unlocked or 'key' in self.items
-                    else 'E 進入配電室（需要鑰匙）')
+            return 'E 進入配電室'
         if self.scene == 'delta' and target == 'office_door':
             return 'E 進入系辦'
         if self.scene == 'power' and target == 'power_panel':
-            if self.power_on:
-                return 'E 保險絲座（供電已恢復）'
-            return 'E 放入保險絲恢復供電' if self.fuse == 'held' else 'E 保險絲座（需要保險絲）'
-        if self.scene in ('power', 'lab') and target == 'room_return':
+            return 'E 放入保險絲恢復供電'
+        if self.scene in ('office', 'power', 'lab') and target == 'room_return':
             return 'E 返回台達'
-        if self.scene == 'office':
-            if target == 'room_return':
-                return 'E 返回台達'
-            if target in self.view().available_pickups:
-                return 'E 拾取' + {'key': '鑰匙', 'crowbar': '撬棍'}[target]
+        if self.scene == 'office' and target in ('key', 'crowbar'):
+            return 'E 拾取' + ITEM_REGISTRY[target]['label']
         return ''
