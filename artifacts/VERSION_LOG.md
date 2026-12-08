@@ -158,3 +158,9 @@
   - 領域模型文件更新：[GLOSSARY.md](../GLOSSARY.md) 與 [ADR 0018](../docs/adr/0018-exam-second-ending-and-cash-negotiation.md)。
   - 單元測試：`game_ui.test_escape_flow`（19 項）、`tests.test_audio`（7 項）、`tests.test_stamina`（5 項）共 **31/31 通過**。
   - UPBGE 實機網格與啟動煙霧測試：全場景 0 懸空頂點、0 異常 `material_index`、`Delta Exam Paper` 與 `Delta Item Icon cash` 打包完整；前景啟動 `view3d.game_start()` 實機驗證鈔票談判接近／對話／淡出退場／狀態清除、重試重置與實驗室考卷結局二流程全數通過，0 執行期錯誤（`GhostPursuitPy` 第一幀防護已確認）。
+- **下載方式（GitHub Release）**：
+  - **Release 頁面**：https://github.com/keaucucal/cs1-upbge-project/releases/tag/v6-exam-cash-2026-12-03
+  - **直接下載 `.blend`**：[ghost-escape-v6-exam-cash.blend](https://github.com/keaucucal/cs1-upbge-project/releases/download/v6-exam-cash-2026-12-03/ghost-escape-v6-exam-cash.blend)
+  - **檔案大小**：`100,781,984 bytes`（約 `96.1 MB`）
+  - **SHA-256**：`2c4e0f13ec8dd6efe0a4fa773b108b127c1161149bec5dbc074ef3253c45ac46`
+  - **組員使用說明**：先 `git pull` 確保同倉庫保有 `assets/` 與 `音效/` 資料夾結構，再下載 `ghost-escape-v6-exam-cash.blend` 放入本專案 `artifacts/`，以 **UPBGE 0.50 (Blender 5.0.1)** 開啟並按 `P` 即可免建置直接遊玩。

@@ -6,7 +6,7 @@
 
 ## [2026-12-03] 實驗室權限驗證考卷（第二結局）與一樓死路樓梯鈔票談判彩蛋
 
-> 本次版本完整變更與實機驗證紀錄另詳見 [`artifacts/VERSION_LOG.md`](./artifacts/VERSION_LOG.md)。`.blend` 成品遵循 `.gitignore` 不入版控，組員可從 `鬼_動補_1119.blend` 執行 `game_ui/build_ghost_scene.py` 重現完整可遊玩檔案。
+> 本次版本完整變更與實機驗證紀錄另詳見 [`artifacts/VERSION_LOG.md`](./artifacts/VERSION_LOG.md)。`.blend` 成品遵循 `.gitignore` 不入版控，組員可直接從 [GitHub Release (`v6-exam-cash-2026-12-03`)](https://github.com/keaucucal/cs1-upbge-project/releases/tag/v6-exam-cash-2026-12-03) 下載 [`ghost-escape-v6-exam-cash.blend`](https://github.com/keaucucal/cs1-upbge-project/releases/download/v6-exam-cash-2026-12-03/ghost-escape-v6-exam-cash.blend) 放到 `artifacts/` 直接遊玩，或從 `鬼_動補_1119.blend` 執行 `game_ui/build_ghost_scene.py` 自行重建。
 
 ### ✨ 新增功能 (Features)
 - **實驗室權限驗證考卷與第二通關結局（[ADR 0018](./docs/adr/0018-exam-second-ending-and-cash-negotiation.md)）**：
