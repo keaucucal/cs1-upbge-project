@@ -2,11 +2,14 @@
 from dataclasses import dataclass
 from typing import Optional
 
+CASH_STATUS_HINT = '持鈔票對鬼按e可與之談判(無距離限制)，或著用於自動販賣機'
+
 ITEM_REGISTRY = {
     'key': {'label': '鑰匙', 'icon': 'key.png'},
     'crowbar': {'label': '撬棍', 'icon': 'crowbar.png'},
     'fuse': {'label': '保險絲', 'icon': 'fuse.png'},
     'usb': {'label': 'USB', 'icon': 'usb.png'},
+    'cash': {'label': '鈔票', 'icon': 'cash.png'},
 }
 
 
@@ -26,6 +29,12 @@ class RoundView:
     outcome: Optional[str]
     fuse: str = 'absent'
     selected_item: Optional[str] = None
+    cash: str = 'absent'
+    exam_passed: bool = False
+    ghost_dismissed: bool = False
+    ghost_dismiss_reason: Optional[str] = None
+    ending: Optional[str] = None
+    cash_hint: str = ''
 
 
 class EscapeRound:
@@ -48,6 +57,11 @@ class EscapeRound:
         self.usb = 'plugged'
         self.exit_unlocked = False
         self.outcome = None
+        self.cash = 'absent'
+        self.exam_passed = False
+        self.ghost_dismissed = False
+        self.ghost_dismiss_reason = None
+        self.ending = None
 
     @property
     def selected_item(self) -> Optional[str]:
@@ -87,9 +101,18 @@ class EscapeRound:
     def interact(self, target):
         if self.outcome is not None:
             return self.view()
-        if self.scene == 'delta' and target == 'exit':
-            if self.exit_unlocked and self.selected_item == 'usb':
+        if self.scene == 'delta' and target == 'cash' and self.cash == 'absent':
+            self.cash = 'held'
+            self._grant_item('cash')
+            self.message = '取得一疊鈔票'
+        elif self.scene == 'delta' and target == 'exit':
+            if self.exam_passed:
                 self.outcome = 'success'
+                self.ending = 'exam'
+                self.message = '結局二：權限撤銷'
+            elif self.exit_unlocked and self.selected_item == 'usb':
+                self.outcome = 'success'
+                self.ending = 'usb'
                 self.message = '逃脫成功'
             elif self.exit_unlocked:
                 self.message = '請先將 USB 拿在手上才能從正門逃脫'
@@ -148,6 +171,37 @@ class EscapeRound:
                 self.message = '取得' + ITEM_REGISTRY[target]['label']
         return self.view()
 
+    def submit_exam(self, answer: str) -> str:
+        """Evaluate an exam answer ('YES' or 'NO') inside the lab."""
+        if self.outcome is not None or self.scene != 'lab' or self.exam_passed:
+            return 'ignored'
+        if answer == 'NO':
+            self.exam_passed = True
+            self.ghost_dismissed = True
+            if self.ghost_dismiss_reason is None:
+                self.ghost_dismiss_reason = 'exam'
+            self.exit_unlocked = True
+            self.message = '驗證通過！會長權限已撤銷，鬼已退散，無需 USB 即可離館'
+            return 'passed'
+        if answer == 'YES':
+            if self.ghost_dismissed:
+                self.message = '驗證失敗，答案錯誤'
+                return 'wrong_safe'
+            self.message = '驗證失敗，觸發警報'
+            return 'wrong_jumpscare'
+        return 'ignored'
+
+    def complete_negotiation(self) -> bool:
+        """Consume held cash stack and permanently dismiss the ghost for this round."""
+        if self.outcome is not None or self.cash != 'held' or self.ghost_dismissed:
+            return False
+        self.cash = 'used'
+        self._consume_item('cash')
+        self.ghost_dismissed = True
+        self.ghost_dismiss_reason = 'negotiated'
+        self.message = '鬼收下系學會費後消失了，現在可以安心尋找逃脫方法'
+        return True
+
     def finish(self, outcome):
         """Lock the first result for this round, including capture before an E action."""
         if outcome not in ('success', 'failure'):
@@ -155,6 +209,8 @@ class EscapeRound:
         if self.outcome is not None:
             return False
         self.outcome = outcome
+        if outcome == 'success' and self.ending is None:
+            self.ending = 'exam' if self.exam_passed else 'usb'
         self.message = '逃脫成功' if outcome == 'success' else '逃脫失敗'
         return True
 
@@ -162,6 +218,8 @@ class EscapeRound:
         inventory = tuple(self.hotbar)
         pickups = tuple(item for item in ('key', 'crowbar')
                         if self.scene == 'office' and item not in self.items)
+        if self.scene == 'delta' and self.cash == 'absent':
+            pickups = ('cash',)
         if self.scene == 'power' and self.fuse == 'absent':
             pickups = ('fuse',)
         if self.scene == 'lab' and self.usb == 'plugged':
@@ -171,18 +229,27 @@ class EscapeRound:
         if self.power_on and 'crowbar' in self.items:
             objective = '返回一樓，手持撬棍開啟實驗室入口'
         if self.lab_open:
-            objective = '在實驗室從助教電腦主機拔下 USB'
-        if self.exit_unlocked:
+            objective = '在實驗室從助教電腦主機拔下 USB，或查看桌上考卷撤銷會長權限'
+        if self.exit_unlocked and not self.exam_passed:
             objective = '已持有 USB，手持 USB 前往台達正門出口逃脫'
-        return RoundView(self.scene, self.spawn, inventory, pickups, objective, self.message,
-                         self.power_unlocked, self.power_on, self.lab_open,
-                         self.usb, self.exit_unlocked, self.outcome, self.fuse, self.selected_item)
+        if self.exam_passed:
+            objective = '會長權限已撤銷、鬼已退散，無需 USB 即可直接從台達正門離館（結局二）'
+        cash_hint = CASH_STATUS_HINT if 'cash' in self.hotbar else ''
+        return RoundView(
+            self.scene, self.spawn, inventory, pickups, objective, self.message,
+            self.power_unlocked, self.power_on, self.lab_open,
+            self.usb, self.exit_unlocked, self.outcome, self.fuse, self.selected_item,
+            self.cash, self.exam_passed, self.ghost_dismissed,
+            self.ghost_dismiss_reason, self.ending, cash_hint,
+        )
 
     def highlight_state(self, target):
         """Return 'ready' (warm yellow/white glow), 'locked' (red glow), or None (no glow)."""
         if self.outcome is not None or not target:
             return None
         if self.scene == 'delta':
+            if target == 'cash':
+                return 'ready' if self.cash == 'absent' else None
             if target == 'office_door':
                 return 'ready'
             if target == 'power_door':
@@ -190,7 +257,7 @@ class EscapeRound:
             if target == 'lab_door':
                 return 'ready' if (self.lab_open or not self.lab_requirements()) else 'locked'
             if target == 'exit':
-                return 'ready' if (self.exit_unlocked and self.selected_item == 'usb') else 'locked'
+                return 'ready' if (self.exam_passed or (self.exit_unlocked and self.selected_item == 'usb')) else 'locked'
             return None
         if target == 'room_return' and self.scene in ('office', 'power', 'lab'):
             return 'ready'
@@ -206,6 +273,8 @@ class EscapeRound:
         if self.scene == 'lab':
             if target == 'usb':
                 return 'ready' if self.usb == 'plugged' else None
+            if target == 'exam_paper':
+                return 'ready' if not self.exam_passed else None
         return None
 
     def lab_requirements(self):
@@ -221,12 +290,16 @@ class EscapeRound:
     def prompt(self, target):
         if self.outcome is not None or self.highlight_state(target) != 'ready':
             return ''
+        if self.scene == 'delta' and target == 'cash':
+            return 'E 拾取鈔票'
         if self.scene == 'delta' and target == 'exit':
-            return 'E 使用 USB 從正門逃脫'
+            return 'E 離開台達館（權限已撤銷）' if self.exam_passed else 'E 使用 USB 從正門逃脫'
         if self.scene == 'power' and target == 'fuse':
             return 'E 拾取保險絲'
         if self.scene == 'lab' and target == 'usb':
             return 'E 從電腦拔下 USB'
+        if self.scene == 'lab' and target == 'exam_paper':
+            return 'E 查看權限驗證考卷'
         if self.scene == 'delta' and target == 'lab_door':
             return 'E 進入實驗室' if self.lab_open else 'E 用撬棍開啟實驗室'
         if self.scene == 'delta' and target == 'power_door':

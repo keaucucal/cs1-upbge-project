@@ -136,3 +136,25 @@
   - 開始介面鬼速設定面板與鬼預設 `4.60 m/s`、自訂 `6.50 m/s` 實機量測均準確吻合（註：B1 側面跳、石台階起跳及速度實測於最後補上副空間薄片天花板條件時確認）。
   - 5/5 連續 `view3d.game_start()` 啟動 **0 次閃退**；網格健檢 0 懸空點、0 異常 `material_index`、0 空材質槽；鬼走路動畫實測 `_walk_anim_speed = 2.044`。
 - **文件與測試**：更新 [GLOSSARY.md](../GLOSSARY.md)，新增 [ADR 0017](../docs/adr/0017-collision-ceilings-stair-exit-and-ghost-speed-ui.md)；`game_ui.test_escape_flow`、`tests.test_audio`、`tests.test_stamina` 共 **25/25 通過**（`0.086s`）。
+
+---
+
+## v6：`ghost-escape_考卷結局與鈔票談判.blend`
+- **日期**：2026-12-03
+- **基於版本**：`ghost-escape_碰撞修復與鬼速調整.blend`（累積保留暗區補光、幀率優化、體力跑步、手持道具欄、天花板／樓梯碰撞修復與可調式鬼速）
+- **物件總數**：171（新增 3D 鈔票 `Quest_Cash_Stack`、感應框 `cash interaction hitbox`、微光外框 `Highlight_delta_cash`、死路樓梯微補光 `Dead_End_Stair_Cash_Fill`、第一人稱手持鈔票 `Handheld_cash`、考卷感應框 `exam_paper interaction hitbox`、考卷微光外框 `Highlight_lab_exam_paper`，並保留 `lab::Quest_Question_Sheet` 獨立互動）
+- **變更內容**：
+  1. **實驗室權限驗證考卷與第二通關結局 (`game_ui/escape_flow.py`、`game_ui/build_escape.py`、`game_ui/round_ui.py`、`game_ui/escape_runtime.py`、`game_ui/round_audio.py`)**：
+     - 將實驗室助教桌上的 `Quest_Question_Sheet` 設為可互動物件 `exam_paper`，並生成 `game_ui/exam_paper.png`（將底部作答說明同步更新為直接點選 YES/NO 與無需 USB 離館）。
+     - 按 `E` 展開全螢幕考卷視窗（點選 `YES` / `NO` 作答，按 `Q`、滑鼠右鍵或點選「關閉考卷」可收起）：
+       - 答對（`NO`）：撤銷會長權限，鬼立即退場消失且永久解除正門門禁（無需拔取或手持 USB），從正門離館即進入「**結局二：權限撤銷**」（若同時持有 USB 亦一律優先進入結局二）。
+       - 答錯（`YES`）：若鬼尚未退場，則打破實驗室安全區保護——自動退出考卷並鎖定移動與視角，進入對話視窗自言自語「（答案好像...不是這個）」，同時攝影機花 `3.5s` 緩慢轉向實驗室門口、鬼腳步聲與心跳聲漸強，隨即觸發鬼破門 Jump Scare 捕獲；若先前已透過鈔票談判使鬼退場，則改為安全彩蛋自言自語並可重新作答。
+  2. **一樓死路向下樓梯鈔票彩蛋與鬼談判系統 (`game_ui/build_escape.py`、`scripts/generate_exam_and_cash_assets.py`、`scripts/bake_item_icons.py`、`scripts/ghost_pursuit_controller.py`)**：
+     - 生成 `cash_bill_tex.png` / `cash_band_tex.png` 與精緻 18 層散張＋「系學會費 NT$ 100,000」束帶 3D 鈔票模型 `Quest_Cash_Stack`，放置於一樓東北側死路向下樓梯底端平台（`55.15, -13.35, 0.314`），並烘焙 `game_ui/icons/cash.png` 與掛載第一人稱手持模型 `Handheld_cash`。
+     - 拾取鈔票後左上角狀態欄動態擴增第 3 行常駐提示：`持鈔票對鬼按e可與之談判(無距離限制)，或著用於自動販賣機`（預留未來自動販賣機購買能量飲料擴充口）。
+     - 於主空間手持鈔票直視鬼（空心圓準心無遮擋，無距離限制）按 `E` 觸發談判：鎖定玩家移動與視角並持續看向鬼，暫時解除直視結凍與捕獲，同時修正 `_is_in_stairwell_volume`／`_is_on_1f_region` 避免死路樓梯尋路誤判；鬼沿 `Navmesh` 走近至無遮擋 `4.0 m` 處停下，隱藏所有 HUD 僅留對話視窗並由滑鼠左鍵依序推進鬼台詞（「原來你是來拿系學會費的。」、「早這樣說，我也不用費這麼大的勁。」）。
+     - 為 `Ghost_Visual` 全部材質串接 `ShaderNodeObjectInfo.Alpha`，台詞結束後鬼與眼部光源於 `1.0s` 內平滑淡出並永久退場，同時消耗移除鈔票、清除狀態欄提示並恢復玩家移動與 HUD（仍需正常拔取 USB 或通過考卷才能從正門逃脫）。
+- **驗證與測試**：
+  - 領域模型文件更新：[GLOSSARY.md](../GLOSSARY.md) 與 [ADR 0018](../docs/adr/0018-exam-second-ending-and-cash-negotiation.md)。
+  - 單元測試：`game_ui.test_escape_flow`（19 項）、`tests.test_audio`（7 項）、`tests.test_stamina`（5 項）共 **31/31 通過**。
+  - UPBGE 實機網格與啟動煙霧測試：全場景 0 懸空頂點、0 異常 `material_index`、`Delta Exam Paper` 與 `Delta Item Icon cash` 打包完整；前景啟動 `view3d.game_start()` 實機驗證鈔票談判接近／對話／淡出退場／狀態清除、重試重置與實驗室考卷結局二流程全數通過，0 執行期錯誤（`GhostPursuitPy` 第一幀防護已確認）。

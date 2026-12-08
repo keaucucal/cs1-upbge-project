@@ -1,8 +1,11 @@
 """UPBGE adapter for the single round interface and line-of-sight E interactions."""
 import bge
 import math
-from mathutils import Euler, Vector
+import mathutils
 from escape_flow import EscapeRound, ITEM_REGISTRY
+
+Euler = mathutils.Euler
+Vector = getattr(mathutils, 'Vector', lambda xyz=(0, 0, 0): xyz)
 
 _round = None
 _scene = None
@@ -190,10 +193,85 @@ def _set_highlight(scene, key):
             obj.setVisible(True, True)
 
 
+def is_ready():
+    return _round is not None
+
+
 def get_round():
     if _round is None:
         raise RuntimeError('Round UI must reset escape_runtime before play')
     return _round
+
+
+def set_ghost_alpha(scene, alpha):
+    """Set Ghost_Visual opacity [0..1] and scale Ghost_Eye_Light energy smoothly for fade-out."""
+    a = max(0.0, min(1.0, float(alpha)))
+    gv = scene.objects.get('Ghost_Visual')
+    if gv is not None:
+        rgba = (1.0, 1.0, 1.0, a)
+        try:
+            gv.color = rgba
+            if hasattr(gv, 'blenderObject') and gv.blenderObject is not None:
+                gv.blenderObject.color = rgba
+        except Exception:
+            pass
+    eye = scene.objects.get('Ghost_Eye_Light')
+    if eye is not None and hasattr(eye, 'energy'):
+        try:
+            if '_orig_eye_energy' not in eye:
+                eye['_orig_eye_energy'] = float(eye.energy)
+            eye.energy = eye['_orig_eye_energy'] * a
+        except Exception:
+            pass
+
+
+def set_ghost_dismissed_visual(scene, dismissed):
+    """Hide/disable or restore Ghost and all child meshes/hitboxes/lights."""
+    ghost = scene.objects.get('Ghost')
+    if ghost is None:
+        return
+    if dismissed:
+        set_ghost_alpha(scene, 0.0)
+        for name in ('Ghost_Armature', 'Ghost_Visual', 'Ghost_Eye_Light'):
+            obj = scene.objects.get(name)
+            if obj is not None:
+                obj.setVisible(False, True)
+        for name in ('Ghost', 'Ghost_Upper_Hitbox'):
+            obj = scene.objects.get(name)
+            if obj is not None:
+                obj.suspendPhysics()
+        ghost['state'] = 'DISMISSED'
+        ghost['_round_physics_paused'] = True
+    else:
+        set_ghost_alpha(scene, 1.0)
+        for name in ('Ghost_Armature', 'Ghost_Visual', 'Ghost_Eye_Light'):
+            obj = scene.objects.get(name)
+            if obj is not None:
+                obj.setVisible(True, True)
+        for name in ('Ghost', 'Ghost_Upper_Hitbox'):
+            obj = scene.objects.get(name)
+            if obj is not None:
+                obj.restorePhysics()
+
+
+def sync_player_camera_from_world(player, camera):
+    """Align player Z-yaw and camera X-pitch smoothly to current camera world orientation."""
+    if player is None or camera is None:
+        return
+    try:
+        fwd = -camera.worldOrientation.col[2]
+        if fwd.length < 1e-5:
+            return
+        fwd.normalize()
+        yaw = math.atan2(-fwd.x, fwd.y)
+        horiz = math.hypot(fwd.x, fwd.y)
+        pitch = max(0.32, min(2.68, math.pi * 0.5 + math.atan2(fwd.z, horiz)))
+        player.worldOrientation = Euler((0.0, 0.0, yaw)).to_matrix()
+        camera.localOrientation = Euler((pitch, 0.0, 0.0)).to_matrix()
+        for comp in getattr(camera, 'components', ()):
+            comp.ui_was_playing = False
+    except Exception:
+        pass
 
 
 def reset(scene):
@@ -232,6 +310,7 @@ def reset(scene):
     for component in getattr(camera, 'components', ()):
         component.ui_was_playing = False
     if ghost is not None:
+        set_ghost_dismissed_visual(scene, False)
         ghost.restorePhysics()
         ghost.worldPosition = _initial_world['ghost_position']
         if _initial_world['ghost_orientation'] is not None:
@@ -284,7 +363,8 @@ def set_gameplay_paused(scene, paused):
 def ghost_activity_allowed(scene):
     import round_ui
     return (round_ui.is_playing(scene) and get_round().view().scene == 'delta'
-            and _pause_started is None and grace_remaining(scene) <= 0.0)
+            and _pause_started is None and grace_remaining(scene) <= 0.0
+            and not get_round().view().ghost_dismissed)
 
 
 def apply_view(scene, previous):
@@ -335,6 +415,8 @@ def apply_view(scene, previous):
             # Freeze the body before the physics step even if its controller ran first.
             ghost.suspendPhysics()
             ghost['_round_physics_paused'] = True
+        if view.ghost_dismissed:
+            set_ghost_dismissed_visual(scene, True)
         player = scene.objects['player']
         player.worldPosition = scene.objects[view.spawn].worldPosition
         player.worldLinearVelocity = (0, 0, 0)
@@ -372,7 +454,8 @@ def interact(scene, identity):
     if previous.scene != 'delta' and after.scene == 'delta':
         ui = scene.objects['Delta Round UI']
         for component in getattr(ui, 'components', ()):
-            component.require_tracking_frame()
+            if hasattr(component, 'require_tracking_frame'):
+                component.require_tracking_frame()
     if after.outcome == 'success':
         round_ui.begin_escape(scene)
     return after
@@ -426,17 +509,49 @@ def update(scene):
             _equip_timer = 0.18
 
     camera = scene.active_camera
+    view = game.view()
+    if view.scene == 'delta' and not view.ghost_dismissed and view.selected_item == 'cash':
+        ghost = scene.objects.get('Ghost')
+        player = scene.objects.get('player')
+        if ghost is not None and player is not None and ghost.get('state') != 'DISMISSED':
+            try:
+                import ghost_pursuit_controller as gpc
+                center_hit, _, _ = gpc.cast_reticle_ray(camera, player)
+                if gpc.check_hollow_circle_direct_gaze(camera, player, ghost, center_hit):
+                    _prompt = 'E 與鬼談判'
+                    _set_highlight(scene, None)
+                    if bge.logic.keyboard.inputs[bge.events.EKEY].activated:
+                        import round_ui
+                        _prompt = ''
+                        _toast_text = ''
+                        round_ui.begin_negotiation(scene)
+                        sync_handheld(scene, True, dt)
+                        return
+                    sync_handheld(scene, True, dt)
+                    return
+            except Exception:
+                pass
+
     start = camera.worldPosition.copy()
     end = start - camera.worldOrientation.col[2] * 2.7
     # Stop at the first physical surface; targets behind walls cannot be selected.
     obj, point, normal = camera.rayCast(end, start, 2.7, '', 0, 0)
     identity = obj.get('escape_target') if obj is not None else None
     room = obj.get('escape_room') if obj is not None else None
-    valid = bool(identity and room == game.view().scene)
+    valid = bool(identity and room == view.scene)
     _prompt = game.prompt(identity) if valid else ''
     hl_state = game.highlight_state(identity) if valid else None
     _set_highlight(scene, (room, identity, hl_state) if hl_state else None)
     if valid and bge.logic.keyboard.inputs[bge.events.EKEY].activated:
+        if identity == 'exam_paper' and hl_state == 'ready':
+            import round_ui
+            round_ui.play_sfx(scene, 'ui_click')
+            round_ui.open_exam_paper(scene)
+            _toast_text = ''
+            _prompt = ''
+            _set_highlight(scene, None)
+            sync_handheld(scene, False, dt)
+            return
         after = interact(scene, identity)
         if hl_state == 'locked':
             _toast_text = after.message
@@ -472,7 +587,11 @@ def draw_hud(ui):
              ('M 回主選單', 1060, 30),
              ('攝影機模式' if ui.object.get('round_mode') == 'camera' else '純準心模式', 1060, 65),
              (audio_label, 1060, 100)]
-    ui.rectangle((16, 8, 735, 82), (.01, .02, .025, .78))
+    if view.cash_hint:
+        ui.rectangle((16, 8, 810, 114), (.01, .02, .025, .78))
+        ui.text(view.cash_hint, 30, 102, 20, font=_font, color=(0.98, 0.90, 0.60, 1.0))
+    else:
+        ui.rectangle((16, 8, 735, 82), (.01, .02, .025, .78))
     if center_msg:
         ui.rectangle((440, 560, 800, 65), (.01, .02, .025, .80))
     for text, x, y in lines:

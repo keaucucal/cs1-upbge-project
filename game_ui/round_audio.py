@@ -271,7 +271,7 @@ class RoundAudio:
 
     def sync_state(self, phase, room, now=None, movie=None,
                    player_moving=False, player_sprinting=False, ghost_moving=False, ghost_distance=None,
-                   ghost_speed=None):
+                   ghost_speed=None, horror_buildup=None):
         """Synchronize looping BGM, room static, footsteps, fade-outs, and cutscene volume."""
         now = self.clock() if now is None else now
         eff = self.effective_volume
@@ -281,6 +281,10 @@ class RoundAudio:
             bgm_scale = 1.0
         elif phase == 'playing':
             bgm_scale = BGM_DUCK_BY_ROOM.get(room, 1.0)
+        elif phase == 'negotiate_approach':
+            bgm_scale = 0.65
+        elif phase in ('exam_paper', 'dialog', 'negotiate_fade'):
+            bgm_scale = BGM_DUCK_BY_ROOM.get(room, 0.5) * 0.65
         else:
             bgm_scale = 0.0
         self._last_bgm_scale = bgm_scale
@@ -291,10 +295,11 @@ class RoundAudio:
             self.bgm_handle = None
 
         # 2. Office / Lab ambient static noise
-        noise_active = (phase == 'playing' and room in NOISE_ROOMS)
+        noise_active = (phase in ('playing', 'exam_paper', 'exam_wrong', 'dialog') and room in NOISE_ROOMS)
         self._last_noise_active = noise_active
         if noise_active:
-            self.noise_handle = self._ensure_loop(self.noise_handle, 'room_noise', eff)
+            noise_scale = 0.35 if phase == 'exam_wrong' else 1.0
+            self.noise_handle = self._ensure_loop(self.noise_handle, 'room_noise', noise_scale * eff)
         else:
             self._stop_handle(self.noise_handle)
             self.noise_handle = None
@@ -313,13 +318,22 @@ class RoundAudio:
             self._stop_handle(self.player_foot_handle)
             self.player_foot_handle = None
 
-        # 4. Brisk distance-attenuated ghost footsteps while pursuing in delta main space
-        g_scale = ghost_distance_gain(ghost_distance) if (phase == 'playing' and room == 'delta' and ghost_moving) else 0.0
+        # 4. Brisk distance-attenuated ghost footsteps (pursuit, negotiation approach, or exam-wrong buildup)
+        if phase == 'exam_wrong' and horror_buildup is not None:
+            p = max(0.0, min(1.0, float(horror_buildup)))
+            virt_foot_dist = 25.0 - 23.0 * p
+            g_scale = ghost_distance_gain(virt_foot_dist)
+            g_pitch = 1.0 + 0.25 * p
+        elif phase in ('playing', 'negotiate_approach') and room == 'delta' and ghost_moving:
+            g_scale = ghost_distance_gain(ghost_distance)
+            g_pitch = 1.0 if ghost_speed is None else max(0.75, min(1.45, float(ghost_speed) / GHOST_FOOT_REF_SPEED))
+        else:
+            g_scale = 0.0
+            g_pitch = 1.0
         self._last_ghost_scale = g_scale
         if g_scale > 0.0:
             self.ghost_foot_handle = self._ensure_loop(self.ghost_foot_handle, 'ghost_foot', g_scale * eff)
             if self.ghost_foot_handle is not None:
-                g_pitch = 1.0 if ghost_speed is None else max(0.75, min(1.45, float(ghost_speed) / GHOST_FOOT_REF_SPEED))
                 try:
                     self.ghost_foot_handle.pitch = g_pitch
                 except Exception:
@@ -328,8 +342,12 @@ class RoundAudio:
             self._stop_handle(self.ghost_foot_handle)
             self.ghost_foot_handle = None
 
-        # 5. Deep proximity heartbeat when Ghost is < 10m in main space (faster & louder as Ghost closes in)
-        if phase == 'playing' and room == 'delta':
+        # 5. Deep proximity heartbeat when Ghost is < 15m in main space, or ramping during exam-wrong horror buildup
+        if phase == 'exam_wrong' and horror_buildup is not None:
+            p = max(0.0, min(1.0, float(horror_buildup)))
+            virt_dist = 15.0 - 13.6 * p
+            hb_scale, hb_pitch = heartbeat_params(virt_dist)
+        elif phase == 'playing' and room == 'delta':
             hb_scale, hb_pitch = heartbeat_params(ghost_distance)
         else:
             hb_scale, hb_pitch = 0.0, 1.0

@@ -51,6 +51,12 @@ def build(output):
     image.name = 'Delta UI Labels'
     image.use_fake_user = True
     image.pack()
+    exam_path = ROOT / 'game_ui' / 'exam_paper.png'
+    if exam_path.is_file() and 'Delta Exam Paper' not in bpy.data.images:
+        exam_img = bpy.data.images.load(str(exam_path))
+        exam_img.name = 'Delta Exam Paper'
+        exam_img.use_fake_user = True
+        exam_img.pack()
     icons_dir = ROOT / 'game_ui' / 'icons'
     if icons_dir.is_dir():
         for icon_path in sorted(icons_dir.glob('*.png')):

@@ -618,8 +618,8 @@ def _closest_stair_node_index(pos_x, pos_y, foot_z):
 
 
 def _is_in_stairwell_volume(pos_x, pos_y, foot_z):
-    # 嚴格位於一樓樓板 (3.26m) 以下、地下一樓地板 (-2.63m) 以上的樓梯斜坡與折返平台內
-    if -1.65 < foot_z < 3.05:
+    # 主 1F<->B1 樓梯間範圍 (嚴格限制在 X=34..41.5, Y=-27.5..-20.5，避免一樓東北角死路樓梯誤判)
+    if 34.0 <= pos_x <= 41.5 and -27.5 <= pos_y <= -20.5 and -1.65 < foot_z < 3.05:
         return True
     # 僅在真正踏進一樓樓梯口內側 (X=35.0..37.2, Y=-25.5..-22.5) 且腳底已低於一樓平面 (< 3.22m) 才算進入樓梯，
     # 避免在一樓南側外牆 DarkWall__37_ (Y=-27.09) 外面走路時誤判為樓梯內而撞牆！
@@ -627,6 +627,15 @@ def _is_in_stairwell_volume(pos_x, pos_y, foot_z):
         return True
     # 地下一樓樓梯出口底部 (嚴格位於南牆 Y=-27.14 與西牆 X=34.62 內側)
     if 34.90 <= pos_x <= 40.30 and -26.85 <= pos_y <= -24.50 and foot_z <= -1.65:
+        return True
+    return False
+
+
+def _is_on_1f_region(pos_x, pos_y, foot_z):
+    """判斷位置是否屬於一樓大廳／走廊（含東北側死路向下樓梯，不含主樓梯間）。"""
+    if foot_z >= 2.95:
+        return True
+    if 53.5 <= pos_x <= 63.0 and -15.5 <= pos_y <= -11.5 and foot_z >= 0.0:
         return True
     return False
 
@@ -870,8 +879,8 @@ def compute_pursuit_target(ghost, player, navmesh):
     p_in_stair = _is_in_stairwell_volume(p_pos.x, p_pos.y, p_foot_z)
     stair_idx = ghost.get("_stair_idx", None)
 
-    # 若雙方都明確在一樓平地且已走出樓梯，立即解除樓梯導引狀態
-    if not g_in_stair and not p_in_stair and g_foot_z >= 2.95 and p_foot_z >= 2.95:
+    # 若雙方都明確在一樓平地（含東北側死路樓梯）且已走出主樓梯，立即解除樓梯導引狀態
+    if not g_in_stair and not p_in_stair and _is_on_1f_region(g_pos.x, g_pos.y, g_foot_z) and _is_on_1f_region(p_pos.x, p_pos.y, p_foot_z):
         if stair_idx is None or stair_idx == 0:
             ghost["_stair_idx"] = None
             return _select_next_navmesh_waypoint(g_pos, g_foot_z, (p_pos.x, p_pos.y, p_foot_z), navmesh, ghost=ghost), False
@@ -1341,12 +1350,87 @@ def update_reticle_circle_aspect(camera, scene):
         pass
 
 
+def _is_negotiation_los_clear(camera, player, ghost):
+    """確認玩家攝影機到鬼之間無牆壁或障礙物遮擋，用於談判 4 公尺停止判定。"""
+    cam_pos = camera.worldPosition
+    target_pos = _get_ghost_head_world_pos(ghost)
+    vec = target_pos - cam_pos
+    dist = vec.length
+    if dist < 1e-4:
+        return True
+    hit_obj, _, _ = _cast_single_ray_skip_self(camera, player, cam_pos, vec / dist, dist + 1.0)
+    return _is_ghost_hitbox(hit_obj, ghost)
+
+
+def _aim_camera_at_ghost(camera, ghost, dt, rate=6.5):
+    target_pos = _get_ghost_head_world_pos(ghost)
+    look_vec = target_pos - camera.worldPosition
+    if look_vec.length > 1e-4:
+        target_quat = look_vec.to_track_quat('-Z', 'Y')
+        cur_quat = camera.worldOrientation.to_quaternion()
+        alpha = 1.0 - math.exp(-rate * dt)
+        camera.worldOrientation = cur_quat.slerp(target_quat, alpha).to_matrix()
+
+
+def _face_ghost_toward_player(ghost, player, dt):
+    to_p = Vector((player.worldPosition.x - ghost.worldPosition.x, player.worldPosition.y - ghost.worldPosition.y, 0.0))
+    if to_p.length > 1e-4:
+        target_quat = to_p.to_track_quat('X', 'Z')
+        cur_quat = ghost.worldOrientation.to_quaternion()
+        ghost.worldOrientation = cur_quat.slerp(target_quat, min(1.0, 12.0 * dt)).to_matrix()
+
+
 def update_integrated(cont, scene, ghost, player, camera, navmesh, steering):
     """Run the preserved navigation/animation inside the shared round lifecycle."""
     import round_ui
     import escape_runtime
+    if not escape_runtime.is_ready():
+        return
     fps = bge.logic.getAverageFrameRate()
     dt = max(1.0 / 240.0, min(0.05, 1.0 / fps if fps > 1.0 else 1.0 / 60.0))
+    ui_owner = scene.objects[round_ui.UI_NAME]
+    phase = ui_owner.get(round_ui.PHASE)
+    round_view = escape_runtime.get_round().view()
+
+    if phase == round_ui.NEGOTIATE_APPROACH and round_view.scene == 'delta' and not round_view.ghost_dismissed:
+        if ghost.get('_round_physics_paused', False):
+            ghost.restorePhysics()
+            ghost['_round_physics_paused'] = False
+        _aim_camera_at_ghost(camera, ghost, dt)
+        diff = ghost.worldPosition - player.worldPosition
+        dist_3d = diff.length
+        dist_z = abs(diff.z)
+        los_clear = _is_negotiation_los_clear(camera, player, ghost)
+        elapsed = bge.logic.getRealTime() - ui_owner.get('negotiate_started', bge.logic.getRealTime())
+        if (dist_3d <= 4.0 and dist_z <= 2.2 and los_clear) or elapsed >= 25.0:
+            ghost['state'] = 'NEGOTIATING_TALK'
+            stop_ghost_horizontal_motion(ghost, cont, steering)
+            update_ghost_walk_animation(ghost, scene, False, dt)
+            _face_ghost_toward_player(ghost, player, dt)
+            round_ui.enter_negotiation_dialog(scene)
+        else:
+            ghost['state'] = 'NEGOTIATING'
+            move_ghost_along_navmesh(ghost, player, navmesh, cont, steering, dt)
+            update_ghost_walk_animation(ghost, scene, True, dt)
+        return
+
+    if phase in (round_ui.DIALOG, round_ui.NEGOTIATE_FADE) and round_view.scene == 'delta' and not round_view.ghost_dismissed:
+        ghost['state'] = 'NEGOTIATING_TALK'
+        stop_ghost_horizontal_motion(ghost, cont, steering, reset_navigation=False)
+        update_ghost_walk_animation(ghost, scene, False, dt)
+        _aim_camera_at_ghost(camera, ghost, dt)
+        _face_ghost_toward_player(ghost, player, dt)
+        return
+
+    if round_view.ghost_dismissed and phase != round_ui.CAPTURE:
+        ghost['state'] = 'DISMISSED'
+        stop_ghost_horizontal_motion(ghost, cont, steering, reset_navigation=False)
+        update_ghost_walk_animation(ghost, scene, False, dt)
+        if not ghost.get('_round_physics_paused', False):
+            ghost.suspendPhysics()
+            ghost['_round_physics_paused'] = True
+        return
+
     if round_ui.is_playing(scene):
         escape_runtime.check_capture(scene)
     if not escape_runtime.ghost_activity_allowed(scene):
@@ -1356,7 +1440,7 @@ def update_integrated(cont, scene, ghost, player, camera, navmesh, steering):
             ghost.suspendPhysics()
             ghost['_round_physics_paused'] = True
         update_ghost_walk_animation(ghost, scene, False, dt)
-        if scene.objects[round_ui.UI_NAME].get(round_ui.PHASE) == round_ui.CAPTURE:
+        if ui_owner.get(round_ui.PHASE) == round_ui.CAPTURE:
             ghost['state'] = 'CAPTURED'
             update_capture_sequence(ghost, player, camera, dt, lock_controls=False)
         return

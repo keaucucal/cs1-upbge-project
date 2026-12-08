@@ -208,6 +208,19 @@ class RoundAudioTests(unittest.TestCase):
         self.assertEqual(eh.status, 0)
         self.assertIsNone(self.audio.active_escape)
 
+    def test_exam_wrong_buildup_ramps_footsteps_and_heartbeat(self):
+        self.audio.sync_state('exam_wrong', 'lab', now=1.0, horror_buildup=0.1)
+        self.assertIsNotNone(self.audio.ghost_foot_handle)
+        self.assertIsNotNone(self.audio.heartbeat_handle)
+        g_low = self.audio.ghost_foot_handle.volume
+        h_low = self.audio.heartbeat_handle.volume
+        p_low = self.audio.heartbeat_handle.pitch
+
+        self.audio.sync_state('exam_wrong', 'lab', now=2.5, horror_buildup=0.95)
+        self.assertGreater(self.audio.ghost_foot_handle.volume, g_low * 2.0)
+        self.assertGreater(self.audio.heartbeat_handle.volume, h_low * 2.0)
+        self.assertGreater(self.audio.heartbeat_handle.pitch, p_low + 0.4)
+
 
 if __name__ == '__main__':
     unittest.main()

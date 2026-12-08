@@ -199,6 +199,12 @@ def build_rect_rim_outline(name, center, width, height, axis, room, target_id,
         _add_box(bm, (0.0, 0.0, -hh), (width + thickness, depth, thickness))
         _add_box(bm, (-hw, 0.0, 0.0), (thickness, depth, height))
         _add_box(bm, (hw, 0.0, 0.0), (thickness, depth, height))
+    elif axis == 'Z':
+        # Lies in XY plane (horizontal tabletop/floor facing up)
+        _add_box(bm, (0.0, hh, 0.0), (width + thickness, thickness, depth))
+        _add_box(bm, (0.0, -hh, 0.0), (width + thickness, thickness, depth))
+        _add_box(bm, (-hw, 0.0, 0.0), (thickness, height, depth))
+        _add_box(bm, (hw, 0.0, 0.0), (thickness, height, depth))
     else:
         # Lies in YZ plane (East/West facing)
         _add_box(bm, (0.0, 0.0, hh), (depth, width + thickness, thickness))
@@ -712,7 +718,7 @@ def _is_interactive_room_mesh(name):
             or 'crowbar' in low
             or name in ('Door solid leaf', 'Steel entrance door',
                         'Closed switchboard door', 'Closed classroom door',
-                        'Quest_TA_USB', 'Quest_Fuse',
+                        'Quest_TA_USB', 'Quest_Fuse', 'Quest_Question_Sheet',
                         'Generator_Fuse_Socket', 'Generator_Fuse_Service_Panel'))
 
 
@@ -940,6 +946,33 @@ def build_lab(asset_root):
     inside_door.game.collision_bounds_type = 'TRIANGLE_MESH'
     build_rect_rim_outline('Highlight_lab_return', (198.30, -0.01, 1.15), 0.98, 2.30, 'Y', 'lab', 'room_return')
 
+    sheet = objects.get('Quest_Question_Sheet')
+    if sheet is not None:
+        exam_path = Path(__file__).resolve().parent / 'exam_paper.png'
+        if exam_path.is_file():
+            exam_img = bpy.data.images.get('Delta Exam Paper')
+            if exam_img is None:
+                exam_img = bpy.data.images.load(str(exam_path))
+                exam_img.name = 'Delta Exam Paper'
+                exam_img.use_fake_user = True
+                exam_img.pack()
+            for mat in sheet.data.materials:
+                if mat and mat.use_nodes:
+                    for node in mat.node_tree.nodes:
+                        if node.type == 'TEX_IMAGE':
+                            node.image = exam_img
+        sheet.game.physics_type = 'STATIC'
+        sheet.game.collision_bounds_type = 'BOX'
+        target(sheet, 'exam_paper', 'lab')
+    exam_hitbox = block('exam_paper interaction hitbox', (199.56, 1.98, 0.84), (0.42, 0.52, 0.14))
+    target(exam_hitbox, 'exam_paper', 'lab')
+    property_value(exam_hitbox, 'escape_hitbox', 'exam_paper')
+    exam_hitbox.hide_render = True
+    build_rect_rim_outline(
+        'Highlight_lab_exam_paper', (199.56, 1.98, 0.805),
+        0.31, 0.43, 'Z', 'lab', 'exam_paper', thickness=0.012, depth=0.012,
+    )
+
     marker('lab_inside', (198.3, .8, .7))
     # 正門口對面南側牆的既有真實教室門 ClassroomDoor__1__3.001 (46.47, -49.30, 4.23)
     marker('lab_door_outside', (46.47, -47.60, 3.99), rot_z=0.0)
@@ -978,6 +1011,237 @@ def build_usb(objects):
     _add_cylinder(bm, (0.0, 0.0, 0.0), 0.006, 0.008, 10, 0, (math.pi / 2, 0.0, 0.0))
     led_obj = _make_mesh_obj('TA PC power LED', bm, [led_mat], location=(200.872, 2.133, 1.140), physics='NO_COLLISION')
     room_member(led_obj, 'lab')
+
+
+def _load_packed_texture(name, path):
+    img = bpy.data.images.get(name)
+    if img is None:
+        img = bpy.data.images.load(str(path))
+        img.name = name
+        img.use_fake_user = True
+        img.pack()
+    return img
+
+
+def _cash_tex_mat(name, image, roughness=0.72, metallic=0.05, bump_strength=0.08):
+    mat = bpy.data.materials.get(name)
+    if mat is not None:
+        return mat
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nodes = mat.node_tree.nodes
+    links = mat.node_tree.links
+    nodes.clear()
+    out = nodes.new('ShaderNodeOutputMaterial')
+    bsdf = nodes.new('ShaderNodeBsdfPrincipled')
+    bsdf.inputs['Roughness'].default_value = roughness
+    bsdf.inputs['Metallic'].default_value = metallic
+    links.new(bsdf.outputs['BSDF'], out.inputs['Surface'])
+
+    tex = nodes.new('ShaderNodeTexImage')
+    tex.image = image
+    links.new(tex.outputs['Color'], bsdf.inputs['Base Color'])
+
+    coord = nodes.new('ShaderNodeTexCoord')
+    noise = nodes.new('ShaderNodeTexNoise')
+    noise.inputs['Scale'].default_value = 42.0
+    noise.inputs['Detail'].default_value = 3.0
+    links.new(coord.outputs['Object'], noise.inputs['Vector'])
+    bump = nodes.new('ShaderNodeBump')
+    bump.inputs['Strength'].default_value = bump_strength
+    bump.inputs['Distance'].default_value = 0.002
+    links.new(noise.outputs['Fac'], bump.inputs['Height'])
+    links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
+    return mat
+
+
+def _cash_edge_mat(name):
+    mat = bpy.data.materials.get(name)
+    if mat is not None:
+        return mat
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nodes = mat.node_tree.nodes
+    links = mat.node_tree.links
+    nodes.clear()
+    out = nodes.new('ShaderNodeOutputMaterial')
+    bsdf = nodes.new('ShaderNodeBsdfPrincipled')
+    bsdf.inputs['Roughness'].default_value = 0.88
+    links.new(bsdf.outputs['BSDF'], out.inputs['Surface'])
+
+    coord = nodes.new('ShaderNodeTexCoord')
+    wave = nodes.new('ShaderNodeTexWave')
+    wave.wave_type = 'BANDS'
+    wave.bands_direction = 'Y'
+    wave.inputs['Scale'].default_value = 18.0
+    wave.inputs['Distortion'].default_value = 0.8
+    links.new(coord.outputs['UV'], wave.inputs['Vector'])
+
+    ramp = nodes.new('ShaderNodeValToRGB')
+    elems = ramp.color_ramp.elements
+    elems[0].position, elems[0].color = 0.20, (0.36, 0.42, 0.48, 1.0)
+    elems[1].position, elems[1].color = 0.72, (0.82, 0.84, 0.82, 1.0)
+    links.new(wave.outputs['Fac'], ramp.inputs['Fac'])
+    links.new(ramp.outputs['Color'], bsdf.inputs['Base Color'])
+
+    bump = nodes.new('ShaderNodeBump')
+    bump.inputs['Strength'].default_value = 0.25
+    bump.inputs['Distance'].default_value = 0.003
+    links.new(wave.outputs['Fac'], bump.inputs['Height'])
+    links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
+    return mat
+
+
+def build_cash_stack_prop(name, location, rot_z=0.38):
+    """Build a detailed 18-bill bound NT$1000 cash stack with fanned loose bills and bank strap."""
+    import random
+    ui_dir = Path(__file__).resolve().parent
+    bill_img = _load_packed_texture('Delta Cash Bill Tex', ui_dir / 'cash_bill_tex.png')
+    band_img = _load_packed_texture('Delta Cash Band Tex', ui_dir / 'cash_band_tex.png')
+    mat_face = _cash_tex_mat('Prop_Cash_Bill_Face', bill_img, roughness=0.72, metallic=0.05, bump_strength=0.08)
+    mat_edge = _cash_edge_mat('Prop_Cash_Stack_Edge')
+    mat_band = _cash_tex_mat('Prop_Cash_Band', band_img, roughness=0.68, metallic=0.0, bump_strength=0.06)
+
+    bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.verify()
+    rng = random.Random(42)
+
+    bill_l, bill_w, bill_t = 0.185, 0.086, 0.00155
+    num_slices = 18
+
+    def _add_bill_slice(cx, cy, cz, yaw_rad, curl_corners=False):
+        res = bmesh.ops.create_cube(
+            bm, size=1.0,
+            matrix=Matrix.Diagonal((bill_l, bill_w, bill_t, 1.0)),
+        )
+        verts = res['verts']
+        if curl_corners:
+            for v in verts:
+                if v.co.x > 0.04 and v.co.z > 0.0:
+                    v.co.z += 0.0028 * ((v.co.x - 0.04) / (bill_l * 0.5))
+                if v.co.x < -0.05 and v.co.z > 0.0:
+                    v.co.z += 0.0016 * ((-0.05 - v.co.x) / (bill_l * 0.5))
+        vset = set(verts)
+        for f in bm.faces:
+            if not all(v in vset for v in f.verts):
+                continue
+            if abs(f.normal.z) > 0.5:
+                f.material_index = 0
+                for loop in f.loops:
+                    co = loop.vert.co
+                    loop[uv_layer].uv = (co.x / bill_l + 0.5, co.y / bill_w + 0.5)
+            else:
+                f.material_index = 1
+                for loop in f.loops:
+                    co = loop.vert.co
+                    u = (co.x + co.y) * 2.0
+                    v = (co.z / max(bill_t, 1e-4)) + 0.5
+                    loop[uv_layer].uv = (u, v)
+        xf = Matrix.Translation((cx, cy, cz)) @ Euler((0.0, 0.0, yaw_rad)).to_matrix().to_4x4()
+        bmesh.ops.transform(bm, matrix=xf, verts=verts)
+
+    # Two fanned loose bills resting beneath the main bundle
+    _add_bill_slice(-0.012, 0.009, bill_t * 0.5, math.radians(15.0))
+    _add_bill_slice(0.014, -0.011, bill_t * 1.5, math.radians(-12.0))
+
+    # Main 18-bill stack resting cleanly atop the loose bills
+    stack_base_z = bill_t * 2.0
+    for i in range(num_slices):
+        jx = rng.uniform(-0.0011, 0.0011)
+        jy = rng.uniform(-0.0010, 0.0010)
+        jyaw = math.radians(rng.uniform(-1.3, 1.3))
+        cz = stack_base_z + (i + 0.5) * bill_t
+        _add_bill_slice(jx, jy, cz, jyaw, curl_corners=(i >= num_slices - 2))
+
+    # Bank currency strap wrapping tightly around the middle of the main stack
+    band_w = 0.044
+    band_y = bill_w + 0.004
+    band_z_min = stack_base_z - 0.001
+    band_z_max = stack_base_z + num_slices * bill_t + 0.0018
+    band_h = band_z_max - band_z_min
+    band_cz = 0.5 * (band_z_min + band_z_max)
+    res_band = bmesh.ops.create_cube(
+        bm, size=1.0,
+        matrix=Matrix.Translation((0.0, 0.0, band_cz)) @ Matrix.Diagonal((band_w, band_y, band_h, 1.0)),
+    )
+    bverts = set(res_band['verts'])
+    for f in bm.faces:
+        if not all(v in bverts for v in f.verts):
+            continue
+        f.material_index = 2
+        for loop in f.loops:
+            co = loop.vert.co
+            u = co.y / band_y + 0.5
+            v = co.x / band_w + 0.5
+            loop[uv_layer].uv = (u, v)
+
+    obj = _make_mesh_obj(
+        name, bm, [mat_face, mat_edge, mat_band],
+        location=location, rot_z=rot_z, physics='NO_COLLISION',
+    )
+    return obj
+
+
+def build_cash_easter_egg():
+    """Place the cash stack pickup at the bottom landing of the 1F dead-end downward staircase."""
+    # Landing floor sits at Z=0.314 inside X=[54.2, 56.5], Y=[-14.4, -12.3]
+    cash_obj = build_cash_stack_prop('Quest_Cash_Stack', (55.15, -13.35, 0.314), rot_z=0.38)
+    room_member(cash_obj, 'delta')
+    hitbox = pickup_hitbox('cash', 'delta', [cash_obj], (55.15, -13.35, 0.332), (0.46, 0.40, 0.24))
+    room_member(hitbox, 'delta')
+    build_hull_outline('Highlight_delta_cash', [cash_obj], 'delta', 'cash', inflate=0.007)
+    fill = add_subtle_fill_light(
+        'Dead_End_Stair_Cash_Fill', (55.35, -13.35, 1.85),
+        energy=2.8, color=(0.88, 0.92, 0.98), cutoff=5.5,
+    )
+    room_member(fill, 'delta')
+
+
+def setup_ghost_fade_materials():
+    """Wire ShaderNodeObjectInfo.Alpha into Ghost_Visual materials for smooth 1.0s fade-out."""
+    gv = bpy.data.objects.get('Ghost_Visual')
+    if gv is None or gv.type != 'MESH':
+        return
+    gv.color = (1.0, 1.0, 1.0, 1.0)
+    for mat in gv.data.materials:
+        if mat is None:
+            continue
+        mat.use_nodes = True
+        nodes = mat.node_tree.nodes
+        links = mat.node_tree.links
+        if any(n.type == 'OBJECT_INFO' and n.name == 'GhostFadeObjInfo' for n in nodes):
+            continue
+        obj_info = nodes.new('ShaderNodeObjectInfo')
+        obj_info.name = 'GhostFadeObjInfo'
+
+        bsdf = next((n for n in nodes if n.type == 'BSDF_PRINCIPLED'), None)
+        if bsdf is not None and 'Alpha' in bsdf.inputs:
+            if hasattr(mat, 'surface_render_method'):
+                mat.surface_render_method = 'DITHERED'
+            if hasattr(mat, 'blend_method'):
+                mat.blend_method = 'HASHED'
+            alpha_in = bsdf.inputs['Alpha']
+            if alpha_in.is_linked:
+                prev_sock = alpha_in.links[0].from_socket
+                links.remove(alpha_in.links[0])
+                mult = nodes.new('ShaderNodeMath')
+                mult.operation = 'MULTIPLY'
+                links.new(prev_sock, mult.inputs[0])
+                links.new(obj_info.outputs['Alpha'], mult.inputs[1])
+                links.new(mult.outputs['Value'], alpha_in)
+            else:
+                links.new(obj_info.outputs['Alpha'], alpha_in)
+        else:
+            out_node = next((n for n in nodes if n.type == 'OUTPUT_MATERIAL'), None)
+            if out_node is not None and out_node.inputs['Surface'].is_linked:
+                prev_sock = out_node.inputs['Surface'].links[0].from_socket
+                links.remove(out_node.inputs['Surface'].links[0])
+                transp = nodes.new('ShaderNodeBsdfTransparent')
+                mix = nodes.new('ShaderNodeMixShader')
+                links.new(obj_info.outputs['Alpha'], mix.inputs['Fac'])
+                links.new(transp.outputs['BSDF'], mix.inputs[1])
+                links.new(prev_sock, mix.inputs[2])
+                links.new(mix.outputs['Shader'], out_node.inputs['Surface'])
 
 
 def build_exit():
@@ -1171,6 +1435,7 @@ HANDHELD_SPECS = {
     'crowbar': (0.58, (18.0, 14.0, 38.0), (0.20, -0.15, -0.40)),
     'fuse': (0.52, (16.0, 12.0, -48.0), (0.19, -0.13, -0.36)),
     'usb': (1.10, (52.0, 18.0, -32.0), (0.19, -0.13, -0.34)),
+    'cash': (0.85, (42.0, 16.0, -38.0), (0.19, -0.14, -0.34)),
 }
 
 
@@ -1295,6 +1560,8 @@ def build(asset_root):
     build_power(Path(asset_root))
     lab = build_lab(Path(asset_root))
     build_usb(lab)
+    build_cash_easter_egg()
+    setup_ghost_fade_materials()
     build_exit()
     build_intro_surface()
     calibrate_dark_area_lighting()

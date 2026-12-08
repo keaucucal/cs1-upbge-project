@@ -335,5 +335,115 @@ class EscapeFlowTests(unittest.TestCase):
         self.assertEqual(game.highlight_state('exit'), 'ready')
 
 
+class ExamAndCashFlowTests(unittest.TestCase):
+    def _reach_lab(self):
+        game = EscapeRound()
+        game.interact('office_door')
+        game.interact('crowbar')
+        game.interact('key')
+        game.interact('room_return')
+        game.select_item('key')
+        game.interact('power_door')
+        game.interact('fuse')
+        game.interact('power_panel')
+        game.interact('room_return')
+        game.select_item('crowbar')
+        game.interact('lab_door')
+        return game
+
+    def test_exam_pass_dismisses_ghost_and_unlocks_second_ending_without_usb(self):
+        game = self._reach_lab()
+        self.assertEqual(game.highlight_state('exam_paper'), 'ready')
+        self.assertIn('考卷', game.prompt('exam_paper'))
+        res = game.submit_exam('NO')
+        self.assertEqual(res, 'passed')
+        view = game.view()
+        self.assertTrue(view.exam_passed)
+        self.assertTrue(view.ghost_dismissed)
+        self.assertEqual(view.ghost_dismiss_reason, 'exam')
+        self.assertTrue(view.exit_unlocked)
+        self.assertIsNone(game.highlight_state('exam_paper'))
+
+        game.interact('room_return')
+        self.assertEqual(game.highlight_state('exit'), 'ready')
+        game.interact('exit')
+        self.assertEqual(game.view().outcome, 'success')
+        self.assertEqual(game.view().ending, 'exam')
+
+    def test_exam_second_ending_overrides_usb_even_when_usb_is_held(self):
+        game = self._reach_lab()
+        game.interact('usb')
+        self.assertEqual(game.view().selected_item, 'usb')
+        self.assertEqual(game.submit_exam('NO'), 'passed')
+        game.interact('room_return')
+        game.interact('exit')
+        self.assertEqual(game.view().outcome, 'success')
+        self.assertEqual(game.view().ending, 'exam')
+
+    def test_exam_wrong_triggers_jumpscare_unless_ghost_already_negotiated(self):
+        game1 = self._reach_lab()
+        self.assertEqual(game1.submit_exam('YES'), 'wrong_jumpscare')
+
+        game2 = EscapeRound()
+        game2.interact('cash')
+        self.assertTrue(game2.complete_negotiation())
+        game2.interact('office_door')
+        game2.interact('crowbar')
+        game2.interact('key')
+        game2.interact('room_return')
+        game2.select_item('key')
+        game2.interact('power_door')
+        game2.interact('fuse')
+        game2.interact('power_panel')
+        game2.interact('room_return')
+        game2.select_item('crowbar')
+        game2.interact('lab_door')
+        self.assertEqual(game2.submit_exam('YES'), 'wrong_safe')
+        self.assertEqual(game2.submit_exam('NO'), 'passed')
+
+    def test_cash_pickup_shows_hint_and_negotiation_consumes_cash_without_unlocking_exit(self):
+        from game_ui.escape_flow import CASH_STATUS_HINT
+        game = EscapeRound()
+        self.assertIn('cash', game.view().available_pickups)
+        self.assertEqual(game.highlight_state('cash'), 'ready')
+        self.assertEqual(game.prompt('cash'), 'E 拾取鈔票')
+        game.interact('cash')
+        v1 = game.view()
+        self.assertEqual(v1.cash, 'held')
+        self.assertIn('cash', v1.inventory)
+        self.assertEqual(v1.selected_item, 'cash')
+        self.assertEqual(v1.cash_hint, CASH_STATUS_HINT)
+        self.assertNotIn('cash', v1.available_pickups)
+
+        self.assertTrue(game.complete_negotiation())
+        v2 = game.view()
+        self.assertEqual(v2.cash, 'used')
+        self.assertNotIn('cash', v2.inventory)
+        self.assertEqual(v2.cash_hint, '')
+        self.assertTrue(v2.ghost_dismissed)
+        self.assertEqual(v2.ghost_dismiss_reason, 'negotiated')
+        self.assertFalse(v2.exit_unlocked)
+        self.assertEqual(game.highlight_state('exit'), 'locked')
+
+        game.reset()
+        vr = game.view()
+        self.assertEqual(vr.cash, 'absent')
+        self.assertFalse(vr.exam_passed)
+        self.assertFalse(vr.ghost_dismissed)
+        self.assertIsNone(vr.ghost_dismiss_reason)
+        self.assertIsNone(vr.ending)
+        self.assertEqual(vr.cash_hint, '')
+
+    def test_cash_remains_pickable_after_exam_pass(self):
+        from game_ui.escape_flow import CASH_STATUS_HINT
+        game = self._reach_lab()
+        self.assertEqual(game.submit_exam('NO'), 'passed')
+        game.interact('room_return')
+        self.assertIn('cash', game.view().available_pickups)
+        game.interact('cash')
+        self.assertEqual(game.view().cash_hint, CASH_STATUS_HINT)
+        self.assertFalse(game.complete_negotiation())
+
+
 if __name__ == '__main__':
     unittest.main()

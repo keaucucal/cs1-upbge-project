@@ -4,6 +4,26 @@
 
 ---
 
+## [2026-12-03] 實驗室權限驗證考卷（第二結局）與一樓死路樓梯鈔票談判彩蛋
+
+> 本次版本完整變更與實機驗證紀錄另詳見 [`artifacts/VERSION_LOG.md`](./artifacts/VERSION_LOG.md)。`.blend` 成品遵循 `.gitignore` 不入版控，組員可從 `鬼_動補_1119.blend` 執行 `game_ui/build_ghost_scene.py` 重現完整可遊玩檔案。
+
+### ✨ 新增功能 (Features)
+- **實驗室權限驗證考卷與第二通關結局（[ADR 0018](./docs/adr/0018-exam-second-ending-and-cash-negotiation.md)）**：
+  - 保留實驗室助教桌上 `Quest_Question_Sheet` 作為可互動物件 `exam_paper`（搭配更新版作答說明貼圖 `game_ui/exam_paper.png`），按 `E` 展開全螢幕考卷介面點選 `YES` / `NO` 作答（按 `Q`、滑鼠右鍵或點選「關閉考卷」可關閉）。
+  - **答對（`NO`）**：撤銷會長權限使鬼退場消失並永久解除正門門禁，無需拔取或手持 USB 即可從正門離館進入「**結局二：權限撤銷**」（若同時持有 USB 亦一律優先進入結局二）。
+  - **答錯（`YES`）**：鬼尚未退場時打破實驗室安全區保護——退出考卷並鎖定移動與視角，顯示自言自語「（答案好像...不是這個）」，同時攝影機於 `3.5s` 內緩慢轉向實驗室門口、鬼腳步聲與心跳聲漸強，隨後鬼現身觸發 Jump Scare 捕獲；若先前已透過鈔票談判使鬼退場，則改為安全彩蛋自言自語並可重新作答。
+- **一樓死路向下樓梯 3D 鈔票彩蛋與鬼談判演出（[ADR 0018](./docs/adr/0018-exam-second-ending-and-cash-negotiation.md)）**：
+  - 於一樓東北側死路向下樓梯底端放置 18 層散張＋「系學會費 NT$ 100,000」束帶精緻 3D 鈔票模型 `Quest_Cash_Stack`（含 `game_ui/cash_bill_tex.png`、`game_ui/cash_band_tex.png`、烘焙圖示 `game_ui/icons/cash.png` 與第一人稱手持模型 `Handheld_cash`）。
+  - 拾取後左上角狀態欄動態擴增第 3 行常駐提示：`持鈔票對鬼按e可與之談判(無距離限制)，或著用於自動販賣機`（預留未來自動販賣機功能）。
+  - 在主空間手持鈔票直視鬼按 `E`（無距離限制）觸發談判：鎖定玩家移動、視角持續看向鬼且解除結凍與捕獲（並修正死路樓梯尋路區判定 `_is_in_stairwell_volume`／`_is_on_1f_region`）；鬼沿 `Navmesh` 走近至無遮擋 `4.0 m` 處停下並隱藏所有 HUD，僅留對話視窗以滑鼠左鍵依序推進台詞（「原來你是來拿系學會費的。」、「早這樣說，我也不用費這麼大的勁。」），隨後透過 `ShaderNodeObjectInfo.Alpha` 於 `1.0s` 內平滑淡出鬼與眼部光源並永久退場，同時消耗移除鈔票、清除狀態欄提示並恢復玩家移動。
+
+### 📚 文件與測試 (Docs & Tests)
+- 更新 [GLOSSARY.md](./GLOSSARY.md) 與 [artifacts/VERSION_LOG.md](./artifacts/VERSION_LOG.md)，新增 [ADR 0018](./docs/adr/0018-exam-second-ending-and-cash-negotiation.md)。
+- 擴充 [game_ui/test_escape_flow.py](./game_ui/test_escape_flow.py) 與 [tests/test_audio.py](./tests/test_audio.py)，`escape_flow`（19 項）與 `audio`／`stamina`（12 項）共 **31/31** 單元測試通過，並完成 UPBGE 0.50 前景實機啟動與流程煙霧測試（0 錯誤）。
+
+---
+
 ## [2026-11-28 ~ 2026-11-29] 60 FPS 效能大優化、暗區補光、體力跑步、Minecraft 手持道具欄、碰撞修復與開始介面鬼速設定
 
 > 本階段完整各版副本實測數據與變更對照另詳見 [`artifacts/VERSION_LOG.md`](./artifacts/VERSION_LOG.md)。`.blend` 成品遵循 `.gitignore` 不入版控，組員可從 `鬼_動補_1119.blend` 執行 `game_ui/build_ghost_scene.py` 完整重現最新可遊玩檔案。
