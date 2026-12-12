@@ -413,6 +413,7 @@ class ExamAndCashFlowTests(unittest.TestCase):
         self.assertIn('cash', v1.inventory)
         self.assertEqual(v1.selected_item, 'cash')
         self.assertEqual(v1.cash_hint, CASH_STATUS_HINT)
+        self.assertNotIn('販賣機', v1.cash_hint)
         self.assertNotIn('cash', v1.available_pickups)
 
         self.assertTrue(game.complete_negotiation())

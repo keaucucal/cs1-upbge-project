@@ -4,6 +4,31 @@
 
 ---
 
+## [2026-12-09 ~ 2026-12-12] 一樓戰術小地圖、左 Shift 跑步、全場碰撞與場景破洞修復（v7 ~ v11）
+
+> 本階段各版完整實測數據與變更對照詳見 [`artifacts/VERSION_LOG.md`](./artifacts/VERSION_LOG.md)。`.blend` 成品遵循 `.gitignore` 不入版控，組員可從 `鬼_動補_1119.blend` 執行 `game_ui/build_ghost_scene.py` 完整重現最新可遊玩檔案（`ghost-escape_樓梯中層補牆與欄杆清理.blend`，`101,466,689 bytes` / 約 `96.8 MB`）。
+
+### ✨ 新增功能 (Features)
+- **一樓半透明戰術小地圖（[v7 ~ v10](./artifacts/VERSION_LOG.md)）**：
+  - 依據 `鬼_動補_1119.blend` 實測一樓 `Navmesh` 與牆面幾何切片產生 `512×512` 平面圖 `game_ui/minimap_1f.png` 與雜訊貼圖 `game_ui/minimap_static.png`，採用半透明深灰地板／淺灰牆線配色並進行 180° 旋轉（「南上北下」使大廳正門出口位於下方），於光點旁直接以 `11px` 小字標註 `系辦`、`出口`（下方）與 `實驗室`（上方），移除獨立下方圖例列。
+  - 即時顯示玩家位置箭頭與視線扇形；靠近主樓梯口觸發減半微弱雪花（最高 Tier 3 `0.42`），進入主樓梯漸消階梯圖段切換為 Tier 4/5（`0.64` / `0.84` `WEAK SIGNAL`），走出漸消段後（或進入地下室／任一副空間）完全顯示 `NO SIGNAL`；東北側鈔票樓梯全程保持清晰無訊號干擾。
+- **左 `Shift` 跑步切換**：將跑步鍵由左右 `Ctrl` 改為左 `Shift`（`bge.events.LEFTSHIFTKEY`），保留原有體力消耗、力竭鎖定與回復手感。
+- **鈔票模型放大發光與提示簡化**：將 `Quest_Cash_Stack` 放大約 2.15× 並為鈔票／束帶／紙緣材質加上自微發光，同步刪除拾取後提示中關於自動販賣機的文字。
+
+### 🐛 錯誤修復 (Bug Fixes)
+- **一樓外圍玻璃與打掃車跳穿出圖修復 (`Perimeter_Glass_Guards`)**：為東北側鈔票樓梯玻璃／門片、大廳北側玻璃與正門背牆、西北玻璃立面、東西側門，以及東南角打掃工具車後方／西南對稱南側雙窗建立落地 `STATIC` 防穿模碰撞護牆，並將 1F 高度範圍內原無碰撞之窗戶／外牆轉為 `STATIC`。
+- **主樓梯間空氣牆、天花碰撞與中層破洞／欄杆修復**：
+  - 重建 `Stairwell_Collision_Guards`，消除中層迴廊、樓梯段與 1F→2F 封閉樓梯口外凸空氣牆。
+  - 將上層斜梯 `SM_Bld_Stairs_Carpet_02`／`__1_` 與低樓層天花板轉為 `STATIC`，並新增主樓梯間與鈔票樓梯間頂部天花碰撞板防止跳躍穿模。
+  - 修補 1F 主樓梯南牆外地板破洞（`V10_Stairwell_Floor_Patch`）與主樓梯中層南牆 `1.01m` 穿孔（`V11_Stairwell_Mid_Wall_Patch`），刪除重複物件與貼靠東側磚牆的無意義欄杆，僅保留北側地下車庫護欄。
+- **1F 高石台階可爬上、順暢行走且跳躍頂頭**：下修 4 座高石台階頂面 `0.32m`（至 `4.415m`，頭頂淨高 `0.34m > step_height 0.30m`），可從矮座椅順利跳上並全速移動，原地起跳仍立即頂到天花板。
+- **移除側門非出口 EXIT 牌**：刪除東南角與西南角門旁之 `SM_Prop_Sign_Exit_01*` 牌子，僅保留正門唯一逃脫 `EXIT` 燈箱。
+
+### 📚 文件與測試 (Docs & Tests)
+- 新增 [tests/test_minimap.py](./tests/test_minimap.py)，更新 [artifacts/VERSION_LOG.md](./artifacts/VERSION_LOG.md)（v7 ~ v11）；`game_ui.test_escape_flow`、`tests.test_audio`、`tests.test_stamina`、`tests.test_minimap` 共 **36/36** 單元測試通過，並完成 BVH 幾何掃描與 UPBGE 0.50 前景實機測試。
+
+---
+
 ## [2026-12-03] 實驗室權限驗證考卷（第二結局）與一樓死路樓梯鈔票談判彩蛋
 
 > 本次版本完整變更與實機驗證紀錄另詳見 [`artifacts/VERSION_LOG.md`](./artifacts/VERSION_LOG.md)。`.blend` 成品遵循 `.gitignore` 不入版控，組員可直接從 [GitHub Release (`v6-exam-cash-2026-12-03`)](https://github.com/keaucucal/cs1-upbge-project/releases/tag/v6-exam-cash-2026-12-03) 下載 [`ghost-escape-v6-exam-cash.blend`](https://github.com/keaucucal/cs1-upbge-project/releases/download/v6-exam-cash-2026-12-03/ghost-escape-v6-exam-cash.blend) 放到 `artifacts/` 直接遊玩，或從 `鬼_動補_1119.blend` 執行 `game_ui/build_ghost_scene.py` 自行重建。

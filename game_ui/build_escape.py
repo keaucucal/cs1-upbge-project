@@ -1023,7 +1023,7 @@ def _load_packed_texture(name, path):
     return img
 
 
-def _cash_tex_mat(name, image, roughness=0.72, metallic=0.05, bump_strength=0.08):
+def _cash_tex_mat(name, image, roughness=0.72, metallic=0.05, bump_strength=0.08, emission_strength=0.0):
     mat = bpy.data.materials.get(name)
     if mat is not None:
         return mat
@@ -1041,6 +1041,9 @@ def _cash_tex_mat(name, image, roughness=0.72, metallic=0.05, bump_strength=0.08
     tex = nodes.new('ShaderNodeTexImage')
     tex.image = image
     links.new(tex.outputs['Color'], bsdf.inputs['Base Color'])
+    if emission_strength > 0.0 and 'Emission Color' in bsdf.inputs:
+        links.new(tex.outputs['Color'], bsdf.inputs['Emission Color'])
+        bsdf.inputs['Emission Strength'].default_value = emission_strength
 
     coord = nodes.new('ShaderNodeTexCoord')
     noise = nodes.new('ShaderNodeTexNoise')
@@ -1055,7 +1058,7 @@ def _cash_tex_mat(name, image, roughness=0.72, metallic=0.05, bump_strength=0.08
     return mat
 
 
-def _cash_edge_mat(name):
+def _cash_edge_mat(name, emission_strength=0.28):
     mat = bpy.data.materials.get(name)
     if mat is not None:
         return mat
@@ -1083,6 +1086,9 @@ def _cash_edge_mat(name):
     elems[1].position, elems[1].color = 0.72, (0.82, 0.84, 0.82, 1.0)
     links.new(wave.outputs['Fac'], ramp.inputs['Fac'])
     links.new(ramp.outputs['Color'], bsdf.inputs['Base Color'])
+    if emission_strength > 0.0 and 'Emission Color' in bsdf.inputs:
+        links.new(ramp.outputs['Color'], bsdf.inputs['Emission Color'])
+        bsdf.inputs['Emission Strength'].default_value = emission_strength
 
     bump = nodes.new('ShaderNodeBump')
     bump.inputs['Strength'].default_value = 0.25
@@ -1098,15 +1104,21 @@ def build_cash_stack_prop(name, location, rot_z=0.38):
     ui_dir = Path(__file__).resolve().parent
     bill_img = _load_packed_texture('Delta Cash Bill Tex', ui_dir / 'cash_bill_tex.png')
     band_img = _load_packed_texture('Delta Cash Band Tex', ui_dir / 'cash_band_tex.png')
-    mat_face = _cash_tex_mat('Prop_Cash_Bill_Face', bill_img, roughness=0.72, metallic=0.05, bump_strength=0.08)
-    mat_edge = _cash_edge_mat('Prop_Cash_Stack_Edge')
-    mat_band = _cash_tex_mat('Prop_Cash_Band', band_img, roughness=0.68, metallic=0.0, bump_strength=0.06)
+    mat_face = _cash_tex_mat(
+        'Prop_Cash_Bill_Face', bill_img, roughness=0.72, metallic=0.05,
+        bump_strength=0.08, emission_strength=0.55,
+    )
+    mat_edge = _cash_edge_mat('Prop_Cash_Stack_Edge', emission_strength=0.28)
+    mat_band = _cash_tex_mat(
+        'Prop_Cash_Band', band_img, roughness=0.68, metallic=0.0,
+        bump_strength=0.06, emission_strength=0.48,
+    )
 
     bm = bmesh.new()
     uv_layer = bm.loops.layers.uv.verify()
     rng = random.Random(42)
 
-    bill_l, bill_w, bill_t = 0.185, 0.086, 0.00155
+    bill_l, bill_w, bill_t = 0.40, 0.19, 0.0036
     num_slices = 18
 
     def _add_bill_slice(cx, cy, cz, yaw_rad, curl_corners=False):
@@ -1117,10 +1129,10 @@ def build_cash_stack_prop(name, location, rot_z=0.38):
         verts = res['verts']
         if curl_corners:
             for v in verts:
-                if v.co.x > 0.04 and v.co.z > 0.0:
-                    v.co.z += 0.0028 * ((v.co.x - 0.04) / (bill_l * 0.5))
-                if v.co.x < -0.05 and v.co.z > 0.0:
-                    v.co.z += 0.0016 * ((-0.05 - v.co.x) / (bill_l * 0.5))
+                if v.co.x > 0.085 and v.co.z > 0.0:
+                    v.co.z += 0.0060 * ((v.co.x - 0.085) / (bill_l * 0.5))
+                if v.co.x < -0.105 and v.co.z > 0.0:
+                    v.co.z += 0.0035 * ((-0.105 - v.co.x) / (bill_l * 0.5))
         vset = set(verts)
         for f in bm.faces:
             if not all(v in vset for v in f.verts):
@@ -1141,23 +1153,23 @@ def build_cash_stack_prop(name, location, rot_z=0.38):
         bmesh.ops.transform(bm, matrix=xf, verts=verts)
 
     # Two fanned loose bills resting beneath the main bundle
-    _add_bill_slice(-0.012, 0.009, bill_t * 0.5, math.radians(15.0))
-    _add_bill_slice(0.014, -0.011, bill_t * 1.5, math.radians(-12.0))
+    _add_bill_slice(-0.026, 0.020, bill_t * 0.5, math.radians(15.0))
+    _add_bill_slice(0.030, -0.024, bill_t * 1.5, math.radians(-12.0))
 
     # Main 18-bill stack resting cleanly atop the loose bills
     stack_base_z = bill_t * 2.0
     for i in range(num_slices):
-        jx = rng.uniform(-0.0011, 0.0011)
-        jy = rng.uniform(-0.0010, 0.0010)
+        jx = rng.uniform(-0.0024, 0.0024)
+        jy = rng.uniform(-0.0022, 0.0022)
         jyaw = math.radians(rng.uniform(-1.3, 1.3))
         cz = stack_base_z + (i + 0.5) * bill_t
         _add_bill_slice(jx, jy, cz, jyaw, curl_corners=(i >= num_slices - 2))
 
     # Bank currency strap wrapping tightly around the middle of the main stack
-    band_w = 0.044
-    band_y = bill_w + 0.004
-    band_z_min = stack_base_z - 0.001
-    band_z_max = stack_base_z + num_slices * bill_t + 0.0018
+    band_w = 0.095
+    band_y = bill_w + 0.008
+    band_z_min = stack_base_z - 0.002
+    band_z_max = stack_base_z + num_slices * bill_t + 0.0038
     band_h = band_z_max - band_z_min
     band_cz = 0.5 * (band_z_min + band_z_max)
     res_band = bmesh.ops.create_cube(
@@ -1187,12 +1199,12 @@ def build_cash_easter_egg():
     # Landing floor sits at Z=0.314 inside X=[54.2, 56.5], Y=[-14.4, -12.3]
     cash_obj = build_cash_stack_prop('Quest_Cash_Stack', (55.15, -13.35, 0.314), rot_z=0.38)
     room_member(cash_obj, 'delta')
-    hitbox = pickup_hitbox('cash', 'delta', [cash_obj], (55.15, -13.35, 0.332), (0.46, 0.40, 0.24))
+    hitbox = pickup_hitbox('cash', 'delta', [cash_obj], (55.15, -13.35, 0.355), (0.64, 0.54, 0.32))
     room_member(hitbox, 'delta')
     build_hull_outline('Highlight_delta_cash', [cash_obj], 'delta', 'cash', inflate=0.007)
     fill = add_subtle_fill_light(
         'Dead_End_Stair_Cash_Fill', (55.35, -13.35, 1.85),
-        energy=2.8, color=(0.88, 0.92, 0.98), cutoff=5.5,
+        energy=3.2, color=(0.94, 0.94, 0.98), cutoff=5.5,
     )
     room_member(fill, 'delta')
 
@@ -1254,13 +1266,16 @@ def build_exit():
     build_exit_lightbox_prop('Main exit lightbox', (44.23, -12.50, 5.95))
     build_rect_rim_outline('Highlight_delta_exit', (44.23, -12.52, 4.45), 2.36, 2.36, 'Y', 'delta', 'exit', thickness=0.05)
 
-    # 移除隱形樓梯欄杆空氣牆，以及樓梯間與地下室無意義之 EXIT 招牌與綠光燈（僅保留正門逃脫燈箱）
+    # 移除隱形樓梯欄杆空氣牆，以及樓梯間、地下室與側門無意義之 EXIT 招牌與綠光燈（僅保留正門逃脫燈箱）
     for remove_name in (
         'Stairwell_Railing_Guard',
         'V5_EXIT_Garage', 'V5_EXIT_Garage_Glow',
         'V5_EXIT_Basement_Entry', 'V5_EXIT_Basement_Entry_Glow',
         'V5_EXIT_Middle_Door', 'V5_EXIT_Middle_Door_Glow',
         'V5_EXIT_Main', 'V5_EXIT_Main_Glow',
+        'SM_Prop_Sign_Exit_01__2_',
+        'SM_Prop_Sign_Exit_01__3_',
+        'SM_Prop_Sign_Exit_01__2__1',
     ):
         rm_obj = bpy.data.objects.get(remove_name)
         if rm_obj is not None:
@@ -1268,6 +1283,208 @@ def build_exit():
 
     # 僅保留地下室北側車道斜坡的鏽化鐵捲門，防止玩家沿車道走出地圖邊界
     build_shutter_seal_prop('Basement exterior ramps sealed', (26.0, -6.6, -.5), (8.2, .45, 5.2), axis='Y')
+
+
+def build_perimeter_glass_guards():
+    """Build floor-to-ceiling invisible STATIC collision guards across 1F exterior glass walls and open doorways."""
+    bm = bmesh.new()
+    # (center_xyz, size_xyz) covering Z=[3.20, 6.35] so jumping players cannot clear lower 1.32m sills
+    segments = (
+        # NE cash-staircase north glass wall (X=52.20..68.30, Y=-11.96)
+        ((60.25, -11.96, 4.775), (16.10, 0.28, 3.15)),
+        # NE cash-staircase east glass wall & door (X=68.10, Y=-16.80..-11.82)
+        ((68.10, -14.31, 4.775), (0.28, 4.98, 3.15)),
+        # Main lobby north-west glass wall (west of exit, X=37.20..43.00, Y=-12.22)
+        ((40.10, -12.22, 4.775), (5.80, 0.28, 3.15)),
+        # Main lobby north-east glass wall (east of exit, X=45.46..51.30, Y=-12.22)
+        ((48.38, -12.22, 4.775), (5.84, 0.28, 3.15)),
+        # Backing wall strictly behind Designated escape exit (Y=[-12.54,-12.38]), leaving interior raycasts clear
+        ((44.23, -12.20, 4.775), (2.46, 0.28, 3.15)),
+        # NW north facade glass wall (X=18.70..28.70, Y=-11.80)
+        ((23.70, -11.80, 4.775), (10.00, 0.28, 3.15)),
+        # East exterior side doorway (Y=-47.47)
+        ((66.71, -47.47, 4.775), (0.28, 2.50, 3.15)),
+        # West exterior side doorway (Y=-47.47)
+        ((19.45, -47.47, 4.775), (0.28, 2.50, 3.15)),
+        # SE south double-window behind janitor cart (X=59.02..61.72, Y=-59.88..-59.48)
+        ((60.37, -59.68, 4.775), (2.70, 0.40, 3.15)),
+        # SW symmetric south double-window (X=25.28..27.98, Y=-59.88..-59.48)
+        ((26.63, -59.68, 4.775), (2.70, 0.40, 3.15)),
+    )
+    for center, size in segments:
+        _add_box(bm, center, size)
+
+    guard = _make_mesh_obj(
+        'Perimeter_Glass_Guards', bm, [],
+        location=(0.0, 0.0, 0.0), physics='STATIC', bounds='TRIANGLE_MESH',
+    )
+    guard.game.use_collision_bounds = False
+    guard.hide_render = True
+    property_value(guard, 'escape_hitbox', 'perimeter_glass_guard')
+    room_member(guard, 'delta')
+    return guard
+
+
+def rebuild_stairwell_collision_guards():
+    """Rebuild Stairwell_Collision_Guards with only real solid walls so mid-level landing & flights are unobstructed."""
+    old = bpy.data.objects.get('Stairwell_Collision_Guards')
+    if old is not None:
+        old_mesh = old.data
+        bpy.data.objects.remove(old, do_unlink=True)
+        if old_mesh is not None and old_mesh.users == 0:
+            bpy.data.meshes.remove(old_mesh)
+
+    # Only solid walls that physically exist in the main 1F<->B1 stairwell plus ceiling guards:
+    # (x0, x1, y0, y1, z0, z1)
+    boxes = (
+        # Center divider between Flight 1 & Flight 2 (1F/mid)
+        (37.22, 37.46, -24.98, -22.48, 0.31, 6.22),
+        # West stairwell outer wall (B1..1F)
+        (34.54, 34.90, -27.25, -21.92, -2.65, 6.22),
+        # South stairwell outer wall — B1/mid-level extends to X=41.04
+        (34.54, 41.04, -27.28, -26.86, -2.65, 3.26),
+        # South stairwell outer wall — 1F ends flush with DarkWall__37_ at X=39.48
+        (34.54, 39.48, -27.28, -26.86, 3.26, 6.22),
+        # North wall of 1F->2F sealed stairs — flush with DarkWall__43_/46_ (X<=39.37)
+        (37.22, 39.37, -24.93, -24.60, 3.26, 6.22),
+        # Vertical extension directly above V4_Upstairs_Entrance_Closed (X=[39.01,39.19], Y=[-26.82,-24.92])
+        (39.01, 39.19, -26.82, -24.92, 3.26, 6.22),
+        # Main stairwell top ceiling guard slab (prevents ceiling clip when jumping on stairs)
+        (34.54, 39.48, -27.28, -22.00, 6.17, 6.38),
+        # NE cash stairwell top ceiling guard slab
+        (53.90, 61.60, -14.85, -11.95, 6.17, 6.38),
+    )
+    bm = bmesh.new()
+    for x0, x1, y0, y1, z0, z1 in boxes:
+        _add_box(bm, (0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.5 * (z0 + z1)), (x1 - x0, y1 - y0, z1 - z0))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+
+    guard = _make_mesh_obj(
+        'Stairwell_Collision_Guards', bm, [],
+        location=(0.0, 0.0, 0.0), physics='STATIC', bounds='TRIANGLE_MESH',
+    )
+    guard.game.use_collision_bounds = False
+    guard.hide_render = True
+    return guard
+
+
+def adjust_atrium_stone_benches(drop_z=0.32):
+    """Lower upper stone planter benches so headroom clears character step_height (0.30m) for smooth walking yet bumps head on jump."""
+    for name in ('Cube.001', 'Cube__2_', 'Cube__4_', 'Cube__5_'):
+        obj = bpy.data.objects.get(name)
+        if obj is None or obj.type != 'MESH' or not obj.data:
+            continue
+        if obj.data.users > 1:
+            obj.data = obj.data.copy()
+        mw = obj.matrix_world
+        mw_inv = mw.inverted()
+        for v in obj.data.vertices:
+            wp = mw @ v.co
+            if wp.z > 4.0:
+                wp.z -= drop_z
+                v.co = mw_inv @ wp
+        obj.data.update()
+
+
+def patch_stairwell_floor_hole():
+    """Patch the missing 1F floor strip directly south of the main stairwell wall (X=[34.78,37.30], Y=[-27.56,-27.06])."""
+    mat_concrete = bpy.data.materials.get('REAL_Damp_Concrete')
+    mat_timber = bpy.data.materials.get('REAL_Worn_Timber')
+    if mat_concrete is None:
+        mat_concrete = _pbr_mat('V10_Fallback_Concrete', (0.20, 0.21, 0.22, 1.0), roughness=0.9)
+    if mat_timber is None:
+        mat_timber = mat_concrete
+
+    bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.verify()
+
+    def _add_floor_strip(x0, x1, y0, y1, z0, z1, mat_idx, uv_fn):
+        cx = 0.5 * (x0 + x1)
+        cy = 0.5 * (y0 + y1)
+        cz = 0.5 * (z0 + z1)
+        res = bmesh.ops.create_cube(
+            bm, size=1.0,
+            matrix=Matrix.Translation((cx, cy, cz)) @ Matrix.Diagonal((x1 - x0, y1 - y0, z1 - z0, 1.0)),
+        )
+        vset = set(res['verts'])
+        for f in bm.faces:
+            if all(v in vset for v in f.verts):
+                f.material_index = mat_idx
+                for loop in f.loops:
+                    co = loop.vert.co
+                    loop[uv_layer].uv = uv_fn(co.x, co.y)
+
+    # Flush top surface at Z=3.262 matching SM_Bld_Stairs_Carpet_02__5_ polygons
+    _add_floor_strip(
+        34.933, 37.300, -27.560, -27.060, 3.222, 3.262, 0,
+        lambda x, y: ((x - 34.933) / 2.947 + 11.620, (y + 29.724) / 2.947 - 8.957),
+    )
+    _add_floor_strip(
+        34.780, 34.933, -27.560, -27.060, 3.222, 3.262, 1,
+        lambda x, y: ((x - 34.796) / 1.960 + 17.360, (y + 28.486) / 1.960 - 13.305),
+    )
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return _make_mesh_obj(
+        'V10_Stairwell_Floor_Patch', bm, [mat_concrete, mat_timber],
+        location=(0.0, 0.0, 0.0), physics='STATIC', bounds='TRIANGLE_MESH',
+    )
+
+
+def patch_stairwell_mid_wall_hole():
+    """Patch the 1.01m visual hole in the stairwell mid-level south wall (X=[39.98,41.06], Y=[-27.173,-27.012], Z=[0.314,3.270])."""
+    mat_plaster = bpy.data.materials.get('REAL_Peeling_Plaster')
+    if mat_plaster is None:
+        mat_plaster = _pbr_mat('V11_Fallback_Plaster', (0.35, 0.34, 0.30, 1.0), roughness=0.9)
+
+    bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.verify()
+    x0, x1 = 39.980, 41.060
+    y0, y1 = -27.173, -27.012
+    z0, z1 = 0.314, 3.270
+    res = bmesh.ops.create_cube(
+        bm, size=1.0,
+        matrix=Matrix.Translation((0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.5 * (z0 + z1)))
+        @ Matrix.Diagonal((x1 - x0, y1 - y0, z1 - z0, 1.0)),
+    )
+    vset = set(res['verts'])
+    for f in bm.faces:
+        if all(v in vset for v in f.verts):
+            f.material_index = 0
+            for loop in f.loops:
+                co = loop.vert.co
+                u = (co.x - 40.013) / 2.948 + 13.343
+                v = 0.775 - (co.z - 0.986) / 2.952
+                loop[uv_layer].uv = (u, v)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return _make_mesh_obj(
+        'V11_Stairwell_Mid_Wall_Patch', bm, [mat_plaster],
+        location=(0.0, 0.0, 0.0), physics='STATIC', bounds='TRIANGLE_MESH',
+    )
+
+
+def cleanup_stairwell_stray_railing():
+    """Remove duplicate V5_Return_Walkway_Guards.001 and trim the meaningless east wall-pressed railing while keeping the north balcony guardrail."""
+    dup = bpy.data.objects.get('V5_Return_Walkway_Guards.001')
+    if dup is not None:
+        dup_mesh = dup.data
+        bpy.data.objects.remove(dup, do_unlink=True)
+        if dup_mesh is not None and dup_mesh.users == 0:
+            bpy.data.meshes.remove(dup_mesh)
+
+    guard = bpy.data.objects.get('V5_Return_Walkway_Guards')
+    if guard is not None and guard.type == 'MESH' and guard.data:
+        if guard.data.users > 1:
+            guard.data = guard.data.copy()
+        bm = bmesh.new()
+        bm.from_mesh(guard.data)
+        mw = guard.matrix_world
+        dead_verts = [v for v in bm.verts if (mw @ v.co).y < -22.5]
+        if dead_verts:
+            bmesh.ops.delete(bm, geom=dead_verts, context='VERTS')
+            bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+            bm.to_mesh(guard.data)
+            guard.data.update()
+        bm.free()
 
 
 def build_intro_surface():
@@ -1316,11 +1533,19 @@ def consolidate_delta_static_meshes():
             pts = [obj.matrix_world @ Vector(v) for v in obj.bound_box]
             z_min = min(p.z for p in pts)
             z_max = max(p.z for p in pts)
-            if 4.5 <= z_min <= 7.0 and (z_max - z_min) <= 0.40:
+            if -0.5 <= z_min <= 7.0 and (z_max - z_min) <= 0.40:
+                obj.game.physics_type = 'STATIC'
+        elif obj.name in ('SM_Bld_Stairs_Carpet_02', 'SM_Bld_Stairs_Carpet_02__1_'):
+            obj.game.physics_type = 'STATIC'
+        elif obj.name.startswith(('window', 'glass_02_4', 'BrickLightWall')):
+            pts = [obj.matrix_world @ Vector(v) for v in obj.bound_box]
+            z_min = min(p.z for p in pts)
+            z_max = max(p.z for p in pts)
+            if z_min < 6.15 and z_max > 3.20:
                 obj.game.physics_type = 'STATIC'
 
     keep_names = {
-        'Navmesh', 'Stairwell_Collision_Guards',
+        'Navmesh', 'Stairwell_Collision_Guards', 'Perimeter_Glass_Guards',
         'Ghost', 'Ghost_Visual', 'Ghost_Upper_Hitbox', 'player', 'Reticle_UI',
         'Delta Intro Surface', 'Basement exterior ramps sealed',
         'Main exit lightbox', 'Office door indicator lamp', 'Power door indicator lamp',
@@ -1435,7 +1660,7 @@ HANDHELD_SPECS = {
     'crowbar': (0.58, (18.0, 14.0, 38.0), (0.20, -0.15, -0.40)),
     'fuse': (0.52, (16.0, 12.0, -48.0), (0.19, -0.13, -0.36)),
     'usb': (1.10, (52.0, 18.0, -32.0), (0.19, -0.13, -0.34)),
-    'cash': (0.85, (42.0, 16.0, -38.0), (0.19, -0.14, -0.34)),
+    'cash': (0.40, (42.0, 16.0, -38.0), (0.19, -0.14, -0.34)),
 }
 
 
@@ -1563,6 +1788,12 @@ def build(asset_root):
     build_cash_easter_egg()
     setup_ghost_fade_materials()
     build_exit()
+    build_perimeter_glass_guards()
+    rebuild_stairwell_collision_guards()
+    adjust_atrium_stone_benches()
+    patch_stairwell_floor_hole()
+    patch_stairwell_mid_wall_hole()
+    cleanup_stairwell_stray_railing()
     build_intro_surface()
     calibrate_dark_area_lighting()
     build_handheld_items()

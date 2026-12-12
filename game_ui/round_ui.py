@@ -257,6 +257,8 @@ class RoundUI(bge.types.KX_PythonComponent):
         self.shaders = None
         self.item_textures = {}
         self._exam_texture = None
+        self._minimap_texture = None
+        self._static_texture = None
         self._horror_buildup = None
         self._last_exam_wrong_t = None
         self.displayed_phase = None
@@ -862,6 +864,7 @@ class RoundUI(bge.types.KX_PythonComponent):
             blf.position(font, left + center_x * scale - tw * 0.5, height - top - y * scale, 0)
             blf.color(font, *color)
             blf.draw(font, value)
+        gpu.state.blend_set("ALPHA")
 
     def _draw_dialog_box(self, speaker, line, show_prompt=False):
         font = self._ui_font()
@@ -883,6 +886,58 @@ class RoundUI(bge.types.KX_PythonComponent):
         self.item_textures[item_id] = tex
         return tex
 
+    def _load_packed_gpu_texture(self, cache_attr, image_name, fallback_filename):
+        cached = getattr(self, cache_attr, None)
+        if cached is not None:
+            return cached
+        import bpy
+        import gpu
+        img = bpy.data.images.get(image_name)
+        if img is None:
+            try:
+                img = bpy.data.images.load(bge.logic.expandPath(f'//../game_ui/{fallback_filename}'))
+                img.name = image_name
+            except Exception:
+                img = None
+        tex = gpu.texture.from_image(img) if img is not None else None
+        setattr(self, cache_attr, tex)
+        return tex
+
+    def minimap_texture(self):
+        return self._load_packed_gpu_texture('_minimap_texture', 'Delta Minimap 1F', 'minimap_1f.png')
+
+    def static_texture(self):
+        return self._load_packed_gpu_texture('_static_texture', 'Delta Minimap Static', 'minimap_static.png')
+
+    def ndc_point(self, x, y):
+        width, height, scale, left, top = self.canvas()
+        nx = (left + x * scale) * 2 / width - 1
+        ny = 1 - (top + y * scale) * 2 / height
+        return (nx, ny, 0.0)
+
+    def draw_primitives(self, mode, points, color):
+        shader = self.shaders[0]
+        shader.bind()
+        shader.uniform_float("color", color)
+        ndc_pts = tuple(self.ndc_point(px, py) for px, py in points)
+        self.batch(shader, mode, {"pos": ndc_pts}).draw(shader)
+
+    def image_tinted(self, texture, rect, color=(1.0, 1.0, 1.0, 1.0),
+                     uvs=((0, 1), (0, 0), (1, 1), (1, 0))):
+        if len(self.shaders) > 2 and self.shaders[2] is not None:
+            shader = self.shaders[2]
+            shader.bind()
+            shader.uniform_sampler("image", texture)
+            shader.uniform_float("color", color)
+        else:
+            shader = self.shaders[1]
+            shader.bind()
+            shader.uniform_sampler("image", texture)
+        self.batch(
+            shader, "TRI_STRIP",
+            {"pos": self.vertices(rect), "texCoord": uvs},
+        ).draw(shader)
+
     def image(self, texture, rect):
         shader = self.shaders[1]
         shader.bind()
@@ -899,8 +954,14 @@ class RoundUI(bge.types.KX_PythonComponent):
         from mathutils import Matrix
 
         if self.shaders is None:
+            try:
+                img_color_shader = gpu.shader.from_builtin("IMAGE_COLOR")
+            except Exception:
+                img_color_shader = None
             self.shaders = (
-                gpu.shader.from_builtin("UNIFORM_COLOR"), gpu.shader.from_builtin("IMAGE")
+                gpu.shader.from_builtin("UNIFORM_COLOR"),
+                gpu.shader.from_builtin("IMAGE"),
+                img_color_shader,
             )
             self.texture = gpu.texture.from_image(bpy.data.images["Delta UI Labels"])
             self.batch = batch_for_shader
@@ -929,9 +990,10 @@ class RoundUI(bge.types.KX_PythonComponent):
         with gpu.matrix.push_pop_projection():
             gpu.matrix.load_projection_matrix(projection)
             blf.position(font, left + x * scale, height - top - y * scale, 0)
-            blf.size(font, max(12, size * scale))
+            blf.size(font, max(9, size * scale))
             blf.color(font, *color)
             blf.draw(font, value)
+        gpu.state.blend_set("ALPHA")
 
     def draw_screen(self, phase):
         if phase in (WAITING, CAMERA_FAULT):

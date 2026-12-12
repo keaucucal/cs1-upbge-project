@@ -2,6 +2,7 @@
 import bge
 import math
 import mathutils
+import minimap
 from escape_flow import EscapeRound, ITEM_REGISTRY
 
 Euler = mathutils.Euler
@@ -581,23 +582,25 @@ def draw_hud(ui):
         audio_label = 'N 靜音（已靜音）' if audio.muted else f'N 靜音（{int(round(audio.master_volume * 100))}%）'
     else:
         audio_label = ''
-    lines = [(view.objective, 30, 32),
-             (view.message, 30, 68),
+    lines = [(view.objective, 236, 38),
+             (view.message, 236, 72),
              (center_msg, 470, 600),
              ('M 回主選單', 1060, 30),
              ('攝影機模式' if ui.object.get('round_mode') == 'camera' else '純準心模式', 1060, 65),
              (audio_label, 1060, 100)]
     if view.cash_hint:
-        ui.rectangle((16, 8, 810, 114), (.01, .02, .025, .78))
-        ui.text(view.cash_hint, 30, 102, 20, font=_font, color=(0.98, 0.90, 0.60, 1.0))
+        ui.rectangle((222, 14, 740, 112), (.01, .02, .025, .78))
+        ui.text(view.cash_hint, 236, 106, 20, font=_font, color=(0.98, 0.90, 0.60, 1.0))
     else:
-        ui.rectangle((16, 8, 735, 82), (.01, .02, .025, .78))
+        ui.rectangle((222, 14, 740, 80), (.01, .02, .025, .78))
     if center_msg:
         ui.rectangle((440, 560, 800, 65), (.01, .02, .025, .80))
     for text, x, y in lines:
         if not text:
             continue
         ui.text(text, x, y, 22, font=_font)
+
+    minimap.draw_minimap(ui, view)
 
     # Semi-transparent stamina bar: grey border, white fill when active, deep crimson when exhausted
     player = ui.scene.objects.get('player') or getattr(ui, 'player', None)

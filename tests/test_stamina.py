@@ -1,4 +1,4 @@
-"""Unit tests for decoupled speeds, Ctrl sprint stamina, exhaustion lock, and HUD alpha."""
+"""Unit tests for decoupled speeds, Left Shift sprint stamina, exhaustion lock, and HUD alpha."""
 import importlib
 import sys
 import types
@@ -56,7 +56,7 @@ class StaminaAndSpeedTests(unittest.TestCase):
         self.gp.bge.logic.globalDict['ghost_pursuit_speed'] = 0.2
         self.assertEqual(self.gp._get_ghost_pursuit_speed(fake_player), self.gp.GHOST_SPEED_MIN)
 
-    def test_ctrl_idle_does_not_drain_stamina(self):
+    def test_sprint_idle_does_not_drain_stamina(self):
         st = self.cc.StaminaState()
         for _ in range(20):
             sprinting, speed = st.step(0.1, wants_sprint=True, is_moving=False)
@@ -98,7 +98,7 @@ class StaminaAndSpeedTests(unittest.TestCase):
         self.assertTrue(st.exhausted)
         self.assertFalse(st.sprinting)
 
-        # Holding Ctrl while exhausted still only walks
+        # Holding Left Shift while exhausted still only walks
         for _ in range(8):
             sprinting, speed = st.step(0.1, wants_sprint=True, is_moving=True)
             self.assertFalse(sprinting)
@@ -135,6 +135,81 @@ class StaminaAndSpeedTests(unittest.TestCase):
         for _ in range(15):
             st.step(0.1, wants_sprint=False, is_moving=False)
         self.assertEqual(st.hud_alpha, 0.0)
+
+    def test_third_person_sprints_only_with_left_shift(self):
+        class FakeVec:
+            def __init__(self, xyz):
+                self.x, self.y, self.z = float(xyz[0]), float(xyz[1]), float(xyz[2])
+
+            @property
+            def length(self):
+                return (self.x ** 2 + self.y ** 2 + self.z ** 2) ** 0.5
+
+            def normalized(self):
+                n = self.length or 1.0
+                return FakeVec((self.x / n, self.y / n, self.z / n))
+
+            def __mul__(self, s):
+                return FakeVec((self.x * s, self.y * s, self.z * s))
+
+        class FakeIdentity:
+            def __matmul__(self, v):
+                return FakeVec((v.x, v.y, v.z))
+
+        key_names = (
+            'WKEY', 'SKEY', 'AKEY', 'DKEY', 'SPACEKEY',
+            'LEFTSHIFTKEY', 'RIGHTSHIFTKEY', 'LEFTCTRLKEY', 'RIGHTCTRLKEY',
+        )
+        events = types.SimpleNamespace(**{k: k for k in key_names})
+        inputs = {
+            k: types.SimpleNamespace(values=[False], activated=False)
+            for k in key_names
+        }
+        character = types.SimpleNamespace(onGround=True, walkDirection=None, jump=lambda: None)
+        fake_bge = types.SimpleNamespace(
+            types=types.SimpleNamespace(KX_PythonComponent=object),
+            events=events,
+            logic=types.SimpleNamespace(
+                globalDict={},
+                keyboard=types.SimpleNamespace(inputs=inputs),
+                getCurrentScene=lambda: types.SimpleNamespace(objects={}),
+            ),
+            constraints=types.SimpleNamespace(getCharacter=lambda _obj: character),
+        )
+        fake_mathutils = types.SimpleNamespace(Vector=FakeVec)
+
+        with patch.dict(sys.modules, {'bge': fake_bge, 'mathutils': fake_mathutils}):
+            cc = importlib.reload(self.cc)
+            obj = {
+                'stamina': 1.0,
+                'stamina_exhausted': False,
+                'stamina_hud_alpha': 0.0,
+            }
+
+            class ObjDict(dict):
+                worldOrientation = FakeIdentity()
+
+                def applyMovement(self, *_args):
+                    pass
+
+            owner = ObjDict(obj)
+            comp = cc.ThirdPerson()
+            comp.object = owner
+            comp.start({'Move Speed': 0.042, 'Turn Speed': 0.04})
+
+            inputs['WKEY'].values = [True]
+
+            # Ctrl keys and Right Shift must NOT activate sprinting
+            for non_sprint_key in ('LEFTCTRLKEY', 'RIGHTCTRLKEY', 'RIGHTSHIFTKEY'):
+                inputs[non_sprint_key].values = [True]
+                comp.update()
+                self.assertFalse(owner['_player_sprinting'], f'{non_sprint_key} must not sprint')
+                inputs[non_sprint_key].values = [False]
+
+            # Left Shift MUST activate sprinting
+            inputs['LEFTSHIFTKEY'].values = [True]
+            comp.update()
+            self.assertTrue(owner['_player_sprinting'])
 
 
 if __name__ == '__main__':

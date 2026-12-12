@@ -164,3 +164,122 @@
   - **檔案大小**：`100,781,984 bytes`（約 `96.1 MB`）
   - **SHA-256**：`2c4e0f13ec8dd6efe0a4fa773b108b127c1161149bec5dbc074ef3253c45ac46`
   - **組員使用說明**：先 `git pull` 確保同倉庫保有 `assets/` 與 `音效/` 資料夾結構，再下載 `ghost-escape-v6-exam-cash.blend` 放入本專案 `artifacts/`，以 **UPBGE 0.50 (Blender 5.0.1)** 開啟並按 `P` 即可免建置直接遊玩。
+
+---
+
+## v7：`ghost-escape_一樓小地圖與左Shift跑步.blend`
+- **日期**：2026-12-09
+- **基於版本**：`ghost-escape_考卷結局與鈔票談判.blend`（累積保留暗區補光、幀率優化、體力跑步、手持道具欄、天花板／樓梯碰撞修復、可調式鬼速、考卷結局二與鈔票談判）
+- **物件總數**：171
+- **變更內容**：
+  1. **畫面左上角台達館一樓戰術小地圖 (`game_ui/minimap.py`、`scripts/generate_minimap_assets.py`、`game_ui/round_ui.py`、`game_ui/escape_runtime.py`、`game_ui/build_ghost_scene.py`)**：
+     - 依據 `鬼_動補_1119.blend` 實測一樓 `Navmesh` 與牆面幾何切片生成 `512×512` 戰術平面圖 `game_ui/minimap_1f.png`（封裝為 `Delta Minimap 1F`）與高頻雜訊雪花貼圖 `game_ui/minimap_static.png`（封裝為 `Delta Minimap Static`），顯示於左上角 `(14, 14, 196, 196)` 並附帶下方圖例列 `(14, 212, 196, 22)`，任務／訊息框右移至 `x = 222` 避免重疊。
+     - **玩家方向箭頭與視線扇形**：即時將玩家位置投影至一樓小地圖，繪製簡潔方向箭頭與半透明前向視線扇形，精準反映第一人稱鏡頭朝向。
+     - **一樓關鍵地標光點**：以脈動發光圓點標示**系辦**（金黃）、**出口**（翠綠）、**實驗室**（天藍）位置。
+     - **樓梯漸強雜訊與跨區斷訊特效**：靠近一樓主樓梯口或東北側死路樓梯口時依距離漸強疊加動態雪花雜訊與水平干擾條；一旦進入樓梯間、地下一樓停車場或任一副空間（系辦／配電室／實驗室），小地圖完全轉為 `NO SIGNAL` 全雜訊雪花遮蔽。
+     - 修復 `round_ui.py` 中 `blf.draw()` 繪製文字後會重設 GPU Alpha 混合狀態導致後續 UI 變不透明的問題，確保半透明光點外暈、視線扇形與漸強雜訊正確疊加。
+  2. **跑步鍵改為左 `Shift` (`scripts/character_controller_basic.py`、`tests/test_stamina.py`)**：
+     - 將 `ThirdPerson.update()` 的跑步輸入鍵由左右 `Ctrl` 改為僅限左 `Shift`（`bge.events.LEFTSHIFTKEY`），並保留原有體力消耗／力竭鎖定／回復手感。
+- **驗證與測試**：
+  - 單元測試：`game_ui.test_escape_flow`（19 項）、`tests.test_audio`（7 項）、`tests.test_stamina`（6 項，含左 `Shift` 專用與 `Ctrl`／右 `Shift` 不觸發驗證）、`tests.test_minimap`（4 項）共 **36/36 通過**。
+  - UPBGE 前景實機驗證：啟動 `view3d.game_start()` 實測一樓清晰地圖（`noise=0.0`）、靠近主樓梯漸強雜訊（`noise=0.4086`）、地下一樓全雜訊（`noise=1.0`）與系辦副空間全雜訊（`noise=1.0`），4 張實機截圖與報告均確認顯示正確且無執行期錯誤。
+
+---
+
+## v8：`ghost-escape_玻璃碰撞修復與小地圖優化.blend`
+- **日期**：2026-12-12
+- **基於版本**：`ghost-escape_一樓小地圖與左Shift跑步.blend`（累積保留暗區補光、幀率優化、體力跑步、手持道具欄、天花板／樓梯碰撞修復、可調式鬼速、考卷結局二、鈔票談判、1F 戰術小地圖與左 `Shift` 跑步）
+- **物件總數**：173（新增 `Perimeter_Glass_Guards` 隱形落地防穿模碰撞護牆與其物理保護屬性）
+- **變更內容**：
+  1. **一樓外圍玻璃牆與側門落地碰撞修復 (`game_ui/build_escape.py`)**：
+     - 查明原場景一樓北側整排玻璃帷幕中上段（34 座 `window__*`、`Z=4.49..7.25m` 與 102 片 `glass_02_4__*`、`Z=4.55..6.87m`）及南側中段外牆（20 座 `BrickLightWall__*`、`Z=4.74..5.55m`）皆為 `NO_COLLISION`，且東北側鈔票樓梯上方東側玻璃／門片（`X=68.09`）為 0 厚度單面片、東西側門（`Y=-47.5`）開放，導致玩家起跳可越過低窗框穿模跳出館外。
+     - 於 `build_perimeter_glass_guards()` 生成覆蓋一樓樓高（`Z=3.20..6.35m`、厚 `0.28m`、`TRIANGLE_MESH` 精確三角形碰撞、`use_collision_bounds=False`）的隱形實體護牆 `Perimeter_Glass_Guards`，涵蓋東北側鈔票樓梯北側／東側玻璃牆、大廳正門左右玻璃牆與正門後方背牆（留出 4cm 不遮擋正門 `E` 互動射線）、西北側玻璃立面及東西側出入口。
+     - 於 `consolidate_delta_static_meshes()` 將一樓高度範圍（`z_min < 6.15 and z_max > 3.20`）內原為 `NO_COLLISION` 的 `window*`、`glass_02_4*`、`BrickLightWall*` 一併轉為 `STATIC` 並納入空間碰撞分區。
+  2. **半透明深淺灰小地圖、內嵌光點小字註明與移除下方圖例列 (`scripts/generate_minimap_assets.py`、`game_ui/minimap.py`、`game_ui/round_ui.py`)**：
+     - 重新生成 `game_ui/minimap_1f.png`：底圖改為半透明深灰底（地板 `RGB 50..68, alpha=172`、背景 `alpha=96`），原接近純白之牆線與障礙外框全面改為淺灰色（`RGB 142,148,156`／`136,142,150`）；HUD 底框改為 2px 細邊框搭配半透明背景（`alpha=0.28`）與 `image_tinted(..., alpha=0.82)`。
+     - 移除小地圖下方獨立圖例列（`MINIMAP_LEGEND_RECT`／`_draw_legend`），改在每個地標光點旁直接以 `11px` 帶陰影小字標註 `系辦`、`出口`、`實驗室`（並將 `RoundUI.text()` 最小字級下限由 `12` 調整為 `9`）。
+  3. **鈔票樓梯免除無訊號 (`game_ui/minimap.py`)**：
+     - 新增 `_is_in_cash_stairwell()` 判定（`X=[53.60, 61.50], Y=[-15.00, -11.75], Z>=0.0`）並置於 `pz < 3.83` 檢查之前，同時移除東北側樓梯口的漸強雜訊，確保玩家走上／走下鈔票樓梯至底層平台皆維持 `noise = 0.0` 清晰小地圖，不顯示 `NO SIGNAL`。
+  4. **強化 6 階遞進分段雪花干擾特效 (`game_ui/minimap.py`)**：
+     - 將主樓梯北側接近距離（`0.35m ~ 9.00m`）劃分為 6 個鮮明分段層級（`NOISE_TIER_BANDS` / `noise_tier()`：`0.14` → `0.30` → `0.48` → `0.68` → `0.86` → `1.00`）。
+     - 每階分別強化深色遮罩（`veil_alpha 0.04..0.92`）、雪花顆粒數（`40..740` 顆）、水平干擾條（`1..8` 條）與 CRT `minimap_static.png` 漸強疊加（`0.00..0.94`），並於 Tier 5 加入閃爍 `WEAK SIGNAL` 提示、Tier 6 切換為全雜訊 `NO SIGNAL`。
+- **驗證與測試**：
+  - 單元測試：`game_ui.test_escape_flow`（19 項）、`tests.test_audio`（7 項）、`tests.test_stamina`（6 項）、`tests.test_minimap`（4 項，含鈔票樓梯全段清晰與 6 階分段遞進斷言）共 **36/36 通過**。
+  - BVH 外圍碰撞掃描：對 `ghost-escape_玻璃碰撞修復與小地圖優化.blend` 掃描東北側鈔票樓梯北／東玻璃、大廳北側東西玻璃、西北側玻璃立面與東西側門（`Z=3.6..5.8m`），全部 **0 處漏縫**，且正門 `Designated escape exit` 射線第一命中正常無遮擋。
+  - UPBGE 前景實機驗證：啟動 `view3d.game_start()` 實機跳躍衝撞東北側鈔票樓梯北側玻璃（`max_y=-12.412, max_z=5.432`）、東側玻璃門（`max_x=67.836, max_z=5.462`）與大廳北側玻璃（`max_y=-12.597, max_z=5.448`）皆被確實阻擋；並檢查 6 張實機截圖（出生點半透明小地圖＋光點小字、鈔票樓梯底端 `noise=0.0`、主樓梯 Tier 1/3/5 與 Tier 6 `NO SIGNAL`），顯示完全符合預期且 0 執行期錯誤。
+
+---
+
+## v9：`ghost-escape_樓梯碰撞與鈔票小地圖修正.blend`
+- **日期**：2026-12-12
+- **基於版本**：`ghost-escape_玻璃碰撞修復與小地圖優化.blend`（累積保留暗區補光、幀率優化、體力跑步、手持道具欄、天花板／外圍玻璃牆碰撞修復、可調式鬼速、考卷結局二、鈔票談判、1F 半透明小地圖與左 `Shift` 跑步）
+- **物件總數**：173
+- **變更內容**：
+  1. **移除主樓梯間中央與樓梯段空氣牆 (`game_ui/build_escape.py`)**：
+     - 查明原 `鬼_動補_1119.blend` 所載之 `Stairwell_Collision_Guards` 內含擋住中層迴廊平台中央的方塊（Box #4 `Z=0.30..3.08`）、第二段樓梯北側低空（Box #3 `Z=0.30..3.26`）與第三段樓梯東側低空（Box #0 `Z=-1.20..0.31`）。
+     - 新增 `rebuild_stairwell_collision_guards()` 重建 `Stairwell_Collision_Guards`，僅保留實際存在的 5 面實體牆體（`30` 個三角形、`TRIANGLE_MESH`、`use_collision_bounds=False`），徹底消除樓梯間中央與轉折平台空氣牆。
+  2. **放大鈔票疊模型並加入微發光 (`game_ui/build_escape.py`)**：
+     - 於 `build_cash_stack_prop()` 將單張鈔票尺寸放大約 2.15×（`0.40m × 0.19m × 0.0036m`），調整 `pickup_hitbox('cash')` 包圍盒與 `HANDHELD_SPECS['cash']` 縮放至 `0.40` 以維持自然第一人稱手持大小。
+     - 為 `_cash_tex_mat()` 與 `_cash_edge_mat()` 串接 `Emission Color`／`Emission Strength`（鈔票面 `0.55`、束帶 `0.48`、紙緣 `0.28`），搭配微補光使鈔票在暗處清晰可見。
+  3. **刪除鈔票提示中關於自動販賣機的文字 (`game_ui/escape_flow.py`、`game_ui/escape_runtime.py`、`game_ui/test_escape_flow.py`)**：
+     - `CASH_STATUS_HINT` 改為 `持鈔票對鬼按E可與之談判(無距離限制)`，同步調整狀態欄背景寬度為 `740` 並更新測試斷言。
+  4. **小地圖新增「進入樓梯並逐漸消失」圖段並將樓梯口經過雪花減半 (`scripts/generate_minimap_assets.py`、`game_ui/minimap.py`、`tests/test_minimap.py`)**：
+     - 重製 `game_ui/minimap_1f.png`：主樓梯左側下行梯段（`X=34.80..37.25, Y=-22.25 -> -26.60`）以 `Image.alpha_composite` 繪製開放北口＋由上而下平滑淡入底色的漸消階梯圖樣。
+     - `compute_noise_level()` 與 `_TIER_SPECS` 將一樓經過主樓梯口時（`OUTSIDE_NOISE_BANDS`）的雪花特效減半並上限設為 Tier 3（`0.14 → 0.28 → 0.42`）；進入主樓梯漸消區段時切換至 Tier 4（`0.64`）與 Tier 5（`0.84` `WEAK SIGNAL`），走出漸消區段後（`py < -25.80` 或 `pz < 2.55`）才進入 Tier 6（`1.00` `NO SIGNAL`），鈔票樓梯全程維持 `0.0`。
+- **驗證與測試**：
+  - 單元測試：`game_ui.test_escape_flow`（19 項）、`tests.test_audio`（7 項）、`tests.test_stamina`（6 項）、`tests.test_minimap`（4 項）共 **36/36 通過**。
+  - BVH 與材質檢查：`Stairwell_Collision_Guards` 為 5 牆體 30 面、中層平台東西向暢通無阻；`Quest_Cash_Stack` 尺寸 `(0.574, 0.48, 0.076)` 且 3 個材質皆具發光連結。
+  - UPBGE 前景實機驗證：實機沿中層平台東西貫通（`min_x=38.001`）與第二段樓梯北向進入平台（`max_y=-22.875`）皆無阻礙；並檢查 6 張實機截圖確認放大微發光鈔票、無販賣機字樣提示、經過樓梯口減半雪花（`0.42`）、漸消樓梯段 Tier 4/5（`0.64`/`0.84`）與跨過漸消段後 `NO SIGNAL`（`1.00`）皆正常且 0 執行期錯誤。
+
+---
+
+## v10：`ghost-escape_場景碰撞修復與小地圖旋轉.blend`
+- **日期**：2026-12-12
+- **基於版本**：`ghost-escape_樓梯碰撞與鈔票小地圖修正.blend`（累積保留 v9 全功能與修正）
+- **物件總數**：173
+- **變更內容**：
+  1. **修復 1F→2F 封閉樓梯口外凸空氣牆 (`game_ui/build_escape.py`)**：
+     - 更新 `rebuild_stairwell_collision_guards()`：將原 1F/B1 共用的南牆空氣牆拆分為 B1/中層段（`Z=-2.65..3.26, X=34.54..41.04`）與 1F 段（`Z=3.26..6.22, X=34.54..39.48` 齊平 `DarkWall__37_`）；修剪 1F→2F 北牆至 `X<=39.37`（齊平 `DarkWall__46_`）；並將樓梯封板空氣牆精準貼齊 `V4_Upstairs_Entrance_Closed`（`X=[39.01,39.19], Y=[-26.82,-24.92]`）。
+  2. **修正 1F 石座椅可站上去且跳躍立即頂頭 (`game_ui/build_escape.py`)**：
+     - 新增 `adjust_atrium_stone_benches(drop_z=0.10)`：將四座高層石座椅（`Cube.001`、`Cube__2_`、`Cube__4_`、`Cube__5_`）頂面頂點由 `4.735m` 下修至 `4.635m`（底部仍穩固貼地 `3.262m`），相對於 `6.175m` 天花保留 `1.54m` 空間（略高於玩家 `1.42m` 膠囊高度 `0.12m`），可順暢跳上行走但再跳立即頂到天花板。
+  3. **補齊樓梯間天花板與樓梯背面碰撞 (`game_ui/build_escape.py`)**：
+     - 於 `consolidate_delta_static_meshes()` 將 `SM_Bld_Ceiling_` / `SM_Bld_Floor_Concrete_` 轉為 `STATIC` 的高度範圍放寬至 `-0.5 <= z_min <= 7.0`，並將主樓梯間上層斜梯 `SM_Bld_Stairs_Carpet_02` 與 `SM_Bld_Stairs_Carpet_02__1_` 轉為 `STATIC`。
+     - 於 `rebuild_stairwell_collision_guards()` 新增主樓梯間與東北角鈔票樓梯間頂部天花防穿模碰撞板（`Z=[6.17, 6.38]`）。
+  4. **封阻東南角打掃工具車後方跳穿牆／玻璃出圖漏洞 (`game_ui/build_escape.py`)**：
+     - 於 `build_perimeter_glass_guards()` 在東南角 `SM_Prop_Janitor_Cart_01__1_` 後方南側雙窗（`X=59.02..61.72, Y=-59.68, Z=3.20..6.35`）與對稱西南側雙窗（`X=25.28..27.98, Y=-59.68`）加入 `0.40m` 厚度之落地防穿出碰撞體。
+  5. **移除東南角門框旁非逃脫出口之 EXIT 標誌 (`game_ui/build_escape.py`)**：
+     - 於 `build_exit()` 移除 `SM_Prop_Sign_Exit_01__2_`、`SM_Prop_Sign_Exit_01__3_` 與對稱西側之 `SM_Prop_Sign_Exit_01__2__1`，僅保留正門唯一逃脫 `EXIT` 燈箱。
+  6. **修補 1F 樓梯南牆外地板破洞 (`game_ui/build_escape.py`)**：
+     - 新增 `patch_stairwell_floor_hole()` 建立 `V10_Stairwell_Floor_Patch`（`X=[34.78, 37.30], Y=[-27.56, -27.06], Z=3.222..3.262`, `STATIC`），以對齊鄰接材質與 UV 之 `REAL_Damp_Concrete` 與 `REAL_Worn_Timber` 無縫填補 1F 地板缺口。
+  7. **180° 旋轉 1F 小地圖使正門出口位於下方 (`game_ui/minimap.py`、`scripts/generate_minimap_assets.py`、`tests/test_minimap.py`)**：
+     - 反轉 `world_to_uv()` 與 `compute_facing_dir()` 採「南上北下」視角（`實驗室` 在上方、`出口` 在下方、`系辦` 在右側且其標註自動左移至 `px - 30` 避免超出右邊框）；同步重製 `game_ui/minimap_1f.png` 並更新 `tests/test_minimap.py` 斷言。
+- **驗證與測試**：
+  - 單元測試：`game_ui.test_escape_flow`（19 項）、`tests.test_audio`（7 項）、`tests.test_stamina`（6 項）、`tests.test_minimap`（4 項）共 **36/36 通過**。
+  - BVH 靜態幾何檢查：1F→2F 樓梯口外 `X>39.55` 無任何外凸空氣牆且阻隔面貼齊 `X=39.19`；四座高層石座椅頂面 `4.635m`／天花 `6.175m`；主樓梯間與鈔票樓梯間向上 `+Z` 全段命中實體天花／樓梯背面；東南角打掃車南窗後 0 漏縫；`SM_Prop_Sign_Exit_01*` 殘留為空；`X=34.5..38.0, Y=-28.0..-26.8` 地板 0 破洞。
+  - UPBGE 前景實機驗證（`smoke_v10.py`）：`SMOKE_V10_ALL_PASSED` —— 沿 `X=39.9` 通過樓梯口無空氣牆（`max_y=-24.2`）、從矮座椅跳上高石座椅成功（`[35.46, -32.157, 5.345]`）且頂頭無法跳穿天花（`max_z=5.345`）、第二段樓梯跳躍被斜梯天花阻擋（`max_z=2.329`）、打掃車上方朝南與東南連跳無穿出牆外（`min_y=-59.247, max_x=61.453`）；3 張實機截圖確認旋轉後出口在下方之小地圖、無縫修補地板與已移除之 EXIT 牌皆正確無誤。
+
+---
+
+## v11：`ghost-escape_樓梯中層補牆與欄杆清理.blend`
+- **日期**：2026-12-12
+- **基於版本**：`ghost-escape_場景碰撞修復與小地圖旋轉.blend`（累積保留 v10 全功能與修正）
+- **物件總數**：173
+- **變更內容**：
+  1. **修補主樓梯間中層南牆破洞 (`game_ui/build_escape.py`)**：
+     - 查明樓梯中層迴廊南牆 `DarkWall__47_`（`X=[34.609, 40.013], Y=[-27.173, -27.012], Z=[0.314, 3.259]`）於東端距離磚牆 `BrickLightWall__417_`／`419_`（`X=41.022`）尚缺 `1.01m` 寬、整層高的穿孔。
+     - 新增 `patch_stairwell_mid_wall_hole()` 建立 `STATIC` 牆面補丁 `V11_Stairwell_Mid_Wall_Patch`（`X=[39.980, 41.060], Y=[-27.173, -27.012], Z=[0.314, 3.270]`），採用鄰接 `REAL_Peeling_Plaster` 材質與對應世界座標 UV 無縫封閉該破洞。
+  2. **清理中層靠在磚牆上的無意義欄杆 (`game_ui/build_escape.py`)**：
+     - 新增 `cleanup_stairwell_stray_railing()`：刪除重複物件 `V5_Return_Walkway_Guards.001`，並從 `V5_Return_Walkway_Guards` 刪除貼靠在東側實體磚牆上的無意義東段欄杆頂點（`Y < -22.5`、`X=[40.897, 40.956]`），完整保留北側面向地下車庫落差的迴廊護欄（`Y=[-21.093, -21.024]`）。
+  3. **修正 1F 高石台階頂面行走卡頓 (`game_ui/build_escape.py`)**：
+     - 實測發現 Bullet `btKinematicCharacterController` 的 `step_height = 0.30m` 會在每次水平移動時向上掃描；原 `drop_z = 0.10`（頂高 `4.635m`，淨高 `0.12m < 0.30m`）導致 `stepUp()` 頂到天花板並將水平移動裁半（`0.495 / 0.840m`）。
+     - 將 `adjust_atrium_stone_benches(drop_z=0.32)` 調整為下修 `0.32m`（頂高 `4.415m`、天花板 `6.175m`、頭頂淨高 `0.34m > 0.30m`），保留高／低座椅高度差並覆寫重建本版 `.blend`。
+- **驗證與測試**：
+  - 單元測試：`game_ui.test_escape_flow`、`tests.test_audio`、`tests.test_stamina`、`tests.test_minimap` 共 **36/36 通過**。
+  - BVH 靜態幾何檢查：主樓梯中層可視南牆 `X=34.8..41.0, Z=0.4..3.2` 全段 **0 破洞**；東側 `X=[40.70, 41.00], Y=[-27.15, -24.45]` **0 欄杆殘留**；北側迴廊護欄 `Y≈-21.09` 完整保留。
+  - UPBGE 前景實機驗證：
+    - `smoke_v11.py`：`SMOKE_V11_ALL_PASSED` —— 檢查中層東南角與北向護欄 2 張實機截圖，確認南牆補牆平整封閉、貼牆欄杆已完全清除且北側護欄正常保留。
+    - `verify_bench_walk.py`：`BENCH_WALK_VERIFIED_OK` —— 從矮座跳上高石台階 `Cube.001` 成功（`[35.442, -32.0, 5.125]`），`-Y`／`+Y` 及東側 `Cube__4_` 20 幀水平移動距離皆為 `0.840m`（與平地全速完全一致、0 卡頓），原地起跳仍立即頂到天花板（上升 `0.309m`、`max_z=5.434`）。
+- **建置成品資訊（免版控 `.blend`，可由 `game_ui/build_ghost_scene.py` 重建）**：
+  - **檔案名稱**：`artifacts/ghost-escape_樓梯中層補牆與欄杆清理.blend`
+  - **檔案大小**：`101,466,689 bytes`（約 `96.8 MB`）
+  - **SHA-256**：`71cb62fb2a281ecfd124c8f0c42dd779831bd0519ed011074f6df8472076223a`

@@ -15,7 +15,7 @@ SPRINT_LENS_DELTA = -1.5
 
 
 class StaminaState:
-    """Pure-Python stamina & exhaustion state machine for Ctrl sprinting."""
+    """Pure-Python stamina & exhaustion state machine for Left Shift sprinting."""
 
     def __init__(self):
         self.reset()
@@ -70,7 +70,7 @@ class StaminaState:
 class ThirdPerson(bge.types.KX_PythonComponent):
     """
     第一／第三人稱玩家移動控制器 (UPBGE 0.50)：
-    使用 Bullet `character.walkDirection` 進行連續掃描碰撞移動，並支援體力條與 Ctrl 跑步機制。
+    使用 Bullet `character.walkDirection` 進行連續掃描碰撞移動，並支援體力條與左 Shift 跑步機制。
     """
 
     args = OrderedDict([
@@ -138,15 +138,13 @@ class ThirdPerson(bge.types.KX_PythonComponent):
         if inputs[bge.events.DKEY].values[-1]:
             raw_x += 1.0
 
-        lctrl = getattr(bge.events, 'LEFTCTRLKEY', None)
-        rctrl = getattr(bge.events, 'RIGHTCTRLKEY', None)
-        ctrl_held = bool(
-            (lctrl is not None and lctrl in inputs and inputs[lctrl].values[-1])
-            or (rctrl is not None and rctrl in inputs and inputs[rctrl].values[-1])
+        lshift = getattr(bge.events, 'LEFTSHIFTKEY', None)
+        sprint_held = bool(
+            lshift is not None and lshift in inputs and inputs[lshift].values[-1]
         )
         has_input = (raw_x != 0.0 or raw_y != 0.0)
         sprinting, speed_mps = self.stamina.step(
-            dt, ctrl_held, has_input,
+            dt, sprint_held, has_input,
             walk_speed=self.move_speed * 60.0,
             sprint_speed=self.sprint_speed,
         )

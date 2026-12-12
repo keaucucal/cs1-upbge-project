@@ -57,6 +57,16 @@ def build(output):
         exam_img.name = 'Delta Exam Paper'
         exam_img.use_fake_user = True
         exam_img.pack()
+    for img_file, img_name in (
+        ('minimap_1f.png', 'Delta Minimap 1F'),
+        ('minimap_static.png', 'Delta Minimap Static'),
+    ):
+        img_path = ROOT / 'game_ui' / img_file
+        if img_path.is_file() and img_name not in bpy.data.images:
+            mm_img = bpy.data.images.load(str(img_path))
+            mm_img.name = img_name
+            mm_img.use_fake_user = True
+            mm_img.pack()
     icons_dir = ROOT / 'game_ui' / 'icons'
     if icons_dir.is_dir():
         for icon_path in sorted(icons_dir.glob('*.png')):
@@ -64,7 +74,10 @@ def build(output):
             icon_img.name = f'Delta Item Icon {icon_path.stem}'
             icon_img.use_fake_user = True
             icon_img.pack()
-    files = [ROOT / 'game_ui' / n for n in ('round_ui.py', 'escape_flow.py', 'escape_runtime.py', 'intro.py', 'round_camera.py', 'round_audio.py')]
+    files = [ROOT / 'game_ui' / n for n in (
+        'round_ui.py', 'escape_flow.py', 'escape_runtime.py',
+        'minimap.py', 'intro.py', 'round_camera.py', 'round_audio.py',
+    )]
     files += [ROOT / 'scripts' / n for n in ('ghost_pursuit_controller.py', 'character_controller_basic.py',
                                             'character_controller_first_person_camera.py')]
     hashes = {}
@@ -115,4 +128,4 @@ if __name__ == '__main__':
     args = parser.parse_args(sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else [])
     build(args.output.resolve())
     if args.quit:
-        bpy.ops.wm.quit_blender()
+        bpy.app.timers.register(lambda: (bpy.ops.wm.quit_blender(), None)[1], first_interval=0.2)

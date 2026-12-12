@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from typing import Optional
 
-CASH_STATUS_HINT = '持鈔票對鬼按e可與之談判(無距離限制)，或著用於自動販賣機'
+CASH_STATUS_HINT = '持鈔票對鬼按E可與之談判(無距離限制)'
 
 ITEM_REGISTRY = {
     'key': {'label': '鑰匙', 'icon': 'key.png'},
