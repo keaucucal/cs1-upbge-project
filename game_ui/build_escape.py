@@ -782,6 +782,29 @@ def _merge_static_batch(name, room, batch, physics_type):
     return out_obj
 
 
+_SUBSPACE_COLLISION_KEYWORDS = (
+    'glass pane', 'window pane', 'transom pane', 'transom glass',
+    'window mullion', 'window vertical frame', 'window transom frame',
+    'panel inset door',
+    'cabinet rear panel', 'cabinet side panel', 'cabinet cap',
+    'steel cabinet door', 'storage shelf',
+    'switchboard back', 'switchboard side', 'switchboard shelf',
+    'upper control fascia', 'recessed electrical backplate',
+    'desk rear modesty panel', 'desk modesty panel',
+    'desk front edge band', 'desk edge band',
+    'cubicle edge channel', 'cubicle top rail',
+    'pedestal drawer front', 'steel desk leg',
+    'ta chassis', 'ta front upper panel',
+    'seat plastic shell', 'backrest rear shell', 'chair gas lift',
+    'radiator fin field',
+)
+
+
+def _needs_subspace_collision(name):
+    low = name.lower()
+    return any(tok in low for tok in _SUBSPACE_COLLISION_KEYWORDS)
+
+
 def import_room(path, room, offset):
     """Append room assets, stripping unapplied modifiers and consolidating static meshes."""
     with bpy.data.libraries.load(str(path), link=False) as (source, destination):
@@ -835,7 +858,8 @@ def import_room(path, room, offset):
                 (dims[0] >= 1.5 and dims[1] >= 1.5 and (z_max >= 2.3 or z_min <= 0.15))
                 or (dims[0] >= 0.50 and dims[1] >= 0.50 and z_max >= 2.75)
             )
-            if (max(dims) >= 0.45 and (min(dims) > 0.04 or is_horizontal_slab)
+            if (((max(dims) >= 0.45 and (min(dims) > 0.04 or is_horizontal_slab))
+                 or _needs_subspace_collision(original))
                     and not original.startswith('Quest_Box_')):
                 collision_batch.append((obj, worlds[obj]))
             else:
@@ -865,7 +889,8 @@ def build_office(asset_root):
            if name.lower().startswith(('loose brass key', 'key tooth'))]
     crowbar = [o for name, o in objects.items() if 'crowbar' in name.lower()]
     pickup_hitbox('key', 'office', key, (121.53, 1.95, .91), (.23, .20, .16))
-    pickup_hitbox('crowbar', 'office', crowbar, (118.45, 4.31, 1.35), (.18, .24, .85))
+    # Rest crowbar cleanly flat on the floor in front of the low filing cabinet (no floating/CRT clip)
+    pickup_hitbox('crowbar', 'office', crowbar, (118.45, 4.12, .063), (.28, .72, .26))
     build_hull_outline('Highlight_office_key', key, 'office', 'key', inflate=0.006)
     build_hull_outline('Highlight_office_crowbar', crowbar, 'office', 'crowbar', inflate=0.009)
 
@@ -1310,6 +1335,18 @@ def build_perimeter_glass_guards():
         ((60.37, -59.68, 4.775), (2.70, 0.40, 3.15)),
         # SW symmetric south double-window (X=25.28..27.98, Y=-59.88..-59.48)
         ((26.63, -59.68, 4.775), (2.70, 0.40, 3.15)),
+        # Thin 1F interior display partition BrickLightWall__86_ (0.044m thick, tunnels without backing)
+        ((48.30, -20.47, 4.30), (0.32, 3.98, 2.20)),
+        # Thin 1F exterior west wall DarkWall__15__1 (0.036m thick) backing outside X=19.45
+        ((19.36, -56.265, 4.775), (0.28, 7.13, 3.15)),
+        # Thin 1F exterior east wall DarkWall__38_ (0.036m thick) backing outside X=66.86
+        ((66.98, -18.905, 4.775), (0.28, 3.69, 3.15)),
+        # B1 exterior ramp north shutter seal (wide + full-height to block side bypass & climb-over)
+        ((26.00, -6.60, 0.40), (9.60, 0.56, 7.20)),
+        # B1 exterior ramp west retaining wall guard (closes west void gap at X<21.9)
+        ((21.75, -9.35, 0.40), (0.65, 5.60, 7.20)),
+        # B1 exterior ramp east wall guard (stops jump-over on upper ramp east edge)
+        ((30.25, -8.30, 0.40), (0.42, 3.70, 7.20)),
     )
     for center, size in segments:
         _add_box(bm, center, size)
@@ -1366,6 +1403,50 @@ def rebuild_stairwell_collision_guards():
     guard.game.use_collision_bounds = False
     guard.hide_render = True
     return guard
+
+
+def build_subspace_boundary_guards():
+    """Build thick invisible STATIC boundary guards inside office, power, and lab sub-spaces."""
+    specs = {
+        'office': (
+            # Uniform drop-ceiling slab (prevents jumping through ceiling tiles at Z=2.82)
+            (117.40, 122.60, -0.20, 10.20, 2.82, 3.22),
+            # East window wall solid backing (closes all thin window panes & transoms)
+            (122.38, 122.72, -0.20, 10.20, -0.10, 3.22),
+            # West filing cabinets solid enclosures (prevents walking inside hollow cabinets)
+            (117.65, 118.22, 3.82, 4.68, 0.00, 1.08),
+            (117.65, 118.22, 4.90, 5.93, 0.00, 1.95),
+            (117.65, 118.22, 6.13, 7.16, 0.00, 1.95),
+            (117.65, 118.22, 7.38, 8.41, 0.00, 1.65),
+        ),
+        'power': (
+            # Solid ceiling slab (prevents jumping head into ceiling at Z=3.36)
+            (157.40, 162.60, -0.20, 7.40, 3.32, 3.72),
+            # Switchboard bank solid enclosure (prevents walking inside open switchboards #2-#4)
+            (157.58, 158.37, 1.71, 6.48, 0.00, 2.35),
+        ),
+        'lab': (
+            # Uniform drop-ceiling slab (closes uneven tile collision gaps at Z=2.93)
+            (196.15, 203.85, -0.20, 10.40, 2.93, 3.33),
+            # West window wall solid backing (closes all thin window panes & transoms)
+            (196.02, 196.38, -0.20, 10.40, -0.10, 3.33),
+            # South entrance door backing (keeps interior raycast on Closed classroom door clear)
+            (197.70, 198.90, -0.22, -0.09, 0.00, 2.45),
+        ),
+    }
+    for room, boxes in specs.items():
+        bm = bmesh.new()
+        for x0, x1, y0, y1, z0, z1 in boxes:
+            _add_box(bm, (0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.5 * (z0 + z1)), (x1 - x0, y1 - y0, z1 - z0))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        guard = _make_mesh_obj(
+            f'{room}::Boundary_Guards', bm, [],
+            location=(0.0, 0.0, 0.0), physics='STATIC', bounds='TRIANGLE_MESH',
+        )
+        guard.game.use_collision_bounds = False
+        guard.hide_render = True
+        property_value(guard, 'escape_hitbox', f'{room}_boundary_guard')
+        room_member(guard, room)
 
 
 def adjust_atrium_stone_benches(drop_z=0.32):
@@ -1789,6 +1870,7 @@ def build(asset_root):
     setup_ghost_fade_materials()
     build_exit()
     build_perimeter_glass_guards()
+    build_subspace_boundary_guards()
     rebuild_stairwell_collision_guards()
     adjust_atrium_stone_benches()
     patch_stairwell_floor_hole()

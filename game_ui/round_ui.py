@@ -16,6 +16,18 @@ TITLE_CAMERA = "REAL_Camera_Exterior"
 PHASE = "round_phase"
 RETRY_KEY = "delta_round_ui_retry"
 TITLE, INTRO, PLAYING, SUCCESS, FAILURE = "title", "intro", "playing", "success", "failure"
+OPENING_INTRO = 'opening_intro'
+OPENING_LOOK_AWAY_DURATION = 0.75
+OPENING_SNAP_BACK_DURATION = 0.14
+OPENING_DIALOG_COOLDOWN = 0.18
+OPENING_LOOK_AWAY_YAW_RAD = math.radians(-78.0)
+OPENING_LINES = (
+    '！這該不會是......會長？',
+    '他似乎看起來沒有想要對我怎樣',
+    '話說......台達館怎麼變成這',
+    '剛才他是不是向我走過來了',
+    '我得快點離開這裡。不知為何，我總感覺要是被會長抓到就完了。',
+)
 WAITING = 'camera_wait'
 CAMERA_FAULT = 'camera_fault'
 CAPTURE = 'capture'
@@ -182,6 +194,31 @@ def begin_negotiation(scene):
     return True
 
 
+def begin_opening_intro(scene):
+    """Start the locked post-movie monologue looking straight at the ghost."""
+    owner = scene.objects[UI_NAME]
+    now = bge.logic.getRealTime()
+    owner[PHASE] = OPENING_INTRO
+    owner['opening_stage'] = 'line_0'
+    owner['opening_stage_started'] = now
+    owner['dialog_opened_at'] = now
+    player = scene.objects.get(PLAYER_NAME)
+    if player is not None:
+        player.suspendPhysics()
+    ghost = scene.objects.get('Ghost')
+    cam = scene.objects.get(GAME_CAMERA)
+    if cam is not None and ghost is not None:
+        try:
+            import ghost_pursuit_controller as gpc
+            target_pos = gpc._get_ghost_head_world_pos(ghost)
+            look_vec = target_pos - cam.worldPosition
+            if look_vec.length > 1e-4:
+                cam.worldOrientation = look_vec.to_track_quat('-Z', 'Y').to_matrix()
+        except Exception:
+            pass
+    escape_runtime.set_gameplay_paused(scene, True)
+
+
 def enter_negotiation_dialog(scene):
     """Hide all HUD and start the two-line cash negotiation dialogue."""
     owner = scene.objects[UI_NAME]
@@ -292,9 +329,14 @@ class RoundUI(bge.types.KX_PythonComponent):
         player_sprinting = bool(self.player.get('_player_sprinting', False)) if phase == PLAYING else False
         ghost = self.scene.objects.get('Ghost')
         in_delta_play = (phase in (PLAYING, NEGOTIATE_APPROACH) and room == 'delta')
-        ghost_moving = bool(ghost is not None and ghost.get('state') in ('PURSUIT', 'NEGOTIATING') and in_delta_play)
+        in_opening_delta = (phase == OPENING_INTRO and room == 'delta')
+        ghost_moving = bool(
+            ghost is not None
+            and ghost.get('state') in ('PURSUIT', 'NEGOTIATING', 'OPENING_ADVANCE')
+            and (in_delta_play or in_opening_delta)
+        )
         ghost_dist = None
-        if ghost is not None and in_delta_play:
+        if ghost is not None and (in_delta_play or in_opening_delta):
             try:
                 diff = ghost.worldPosition - self.player.worldPosition
                 ghost_dist = (diff[0] ** 2 + diff[1] ** 2 + diff[2] ** 2) ** 0.5
@@ -481,6 +523,9 @@ class RoundUI(bge.types.KX_PythonComponent):
             escape_runtime.reset(self.scene)
             self.object['capture_started'] = 0.0
             self.object['escape_fade_started'] = 0.0
+            self.object['opening_stage'] = ''
+            self.object['opening_stage_started'] = 0.0
+            self.object['dialog_opened_at'] = 0.0
             self._horror_buildup = None
             self._last_exam_wrong_t = None
             self.intro_error = None
@@ -609,7 +654,7 @@ class RoundUI(bge.types.KX_PythonComponent):
             try:
                 if self.movie.update(bge.logic.getRealTime(), keys[bge.events.SPACEKEY].active):
                     self.movie = None
-                    self.enter_play()
+                    begin_opening_intro(self.scene)
                     self.sync_phase()
             except Exception as error:
                 self.movie.close()
@@ -630,6 +675,43 @@ class RoundUI(bge.types.KX_PythonComponent):
                 self.movie = None
                 print('Escape movie playback error:', error)
                 self._enter_success()
+            return
+        if phase == OPENING_INTRO:
+            now = bge.logic.getRealTime()
+            stage = self.object.get('opening_stage', 'line_0')
+            stage_started = self.object.get('opening_stage_started', now)
+            opened = self.object.get('dialog_opened_at', now)
+            left_mouse = bge.logic.mouse.inputs[bge.events.LEFTMOUSE]
+            if stage == 'look_away':
+                if now - stage_started >= OPENING_LOOK_AWAY_DURATION:
+                    self.object['opening_stage'] = 'snap_back'
+                    self.object['opening_stage_started'] = now
+            elif stage == 'snap_back':
+                if now - stage_started >= OPENING_SNAP_BACK_DURATION:
+                    self.object['opening_stage'] = 'line_3'
+                    self.object['opening_stage_started'] = now
+                    self.object['dialog_opened_at'] = now
+            elif now - opened >= OPENING_DIALOG_COOLDOWN and left_mouse.activated:
+                self.audio.play_sfx('ui_click')
+                if stage == 'line_0':
+                    self.object['opening_stage'] = 'line_1'
+                    self.object['opening_stage_started'] = now
+                    self.object['dialog_opened_at'] = now
+                elif stage == 'line_1':
+                    self.object['opening_stage'] = 'look_away'
+                    self.object['opening_stage_started'] = now
+                elif stage == 'line_3':
+                    self.object['opening_stage'] = 'line_4'
+                    self.object['opening_stage_started'] = now
+                    self.object['dialog_opened_at'] = now
+                else:
+                    escape_runtime.sync_player_camera_from_world(
+                        self.player, self.scene.objects.get(GAME_CAMERA)
+                    )
+                    self.object['opening_stage'] = ''
+                    self.object['opening_stage_started'] = 0.0
+                    self.enter_play()
+            self.sync_phase()
             return
         if phase == PLAYING:
             if keys[bge.events.MKEY].activated:
@@ -1031,6 +1113,19 @@ class RoundUI(bge.types.KX_PythonComponent):
                     self.rectangle(border, (0, 0, 0, 1))
                 self.rectangle((400, 658, 480, 42), (0, 0, 0, 0.65))
                 self.text('Hold SPACE to skip', 516, 687)
+            return
+        if phase == OPENING_INTRO:
+            stage = self.object.get('opening_stage', 'line_0')
+            if stage == 'line_0':
+                self._draw_dialog_box('你', OPENING_LINES[0], show_prompt=True)
+            elif stage == 'line_1':
+                self._draw_dialog_box('你', OPENING_LINES[1], show_prompt=True)
+            elif stage in ('look_away', 'snap_back'):
+                self._draw_dialog_box('你', OPENING_LINES[2], show_prompt=False)
+            elif stage == 'line_3':
+                self._draw_dialog_box('你', OPENING_LINES[3], show_prompt=True)
+            else:
+                self._draw_dialog_box('你', OPENING_LINES[4], show_prompt=True)
             return
         if phase == PLAYING:
             escape_runtime.draw_hud(self)

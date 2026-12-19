@@ -283,3 +283,62 @@
   - **檔案名稱**：`artifacts/ghost-escape_樓梯中層補牆與欄杆清理.blend`
   - **檔案大小**：`101,466,689 bytes`（約 `96.8 MB`）
   - **SHA-256**：`71cb62fb2a281ecfd124c8f0c42dd779831bd0519ed011074f6df8472076223a`
+
+---
+
+## v12：`ghost-escape_小地圖深紅標記與開場對話.blend`
+- **日期**：2026-12-19
+- **基於版本**：`ghost-escape_樓梯中層補牆與欄杆清理.blend`（累積保留 v11 全功能與修正）
+- **物件總數**：173
+- **變更內容**：
+  1. **左上角小地圖標記降亮改深紅並加入解鎖變色 (`game_ui/minimap.py`、`tests/test_minimap.py`)**：
+     - 預設將全部 3 個地標（`系辦`、`出口`、`實驗室`）改為低亮度深紅色 `LOCKED_POI_COLOR = (0.31, 0.03, 0.03, 1.0)`（移除核心 `+0.25` 與文字 `+0.55` 提亮，最大通道值 `<= 1/3`、相對亮度低於原版 `1/7`，外／中光暈透明度亦降至原版 `<= 1/3`）。
+     - 新增 `is_poi_unlocked()` 與 `poi_style()`：透過道具解鎖場景後切換為高彩度、高亮度顏色（`實驗室`：`lab_open` → 亮青 `(0.08, 0.84, 1.00)`；`出口`：`exit_unlocked` / `exam_passed` → 亮翠綠 `(0.10, 1.00, 0.42)`；`系辦` 無道具鎖維持深紅）。
+  2. **開場動畫後固定視角獨白演出 (`game_ui/round_ui.py`、`game_ui/round_audio.py`、`scripts/ghost_pursuit_controller.py`、`tests/test_opening.py`)**：
+     - 新增 `OPENING_INTRO` 階段（全程鎖定玩家移動、跳躍、視角轉動與互動，僅在開場動畫播畢或跳過後觸發；失敗重試仍直接進入遊戲）：
+       1. `line_0`（直視鬼）：`！這該不會是......會長？`（左鍵繼續）
+       2. `line_1`（直視鬼）：`他似乎看起來沒有想要對我怎樣`（左鍵繼續）
+       3. `look_away`（向右側 `-78°` 轉開視線 `0.75s`）：`話說......台達館怎麼變成這`（隱藏提示且鎖定不可按鍵跳過；期間鬼解除牽制朝玩家推進並播放走路動畫與腳步聲）
+       4. `snap_back`（`0.14s` 快速強制拉回鬼身上並凍結鬼）
+       5. `line_3`：`剛才他是不是向我走過來了`（左鍵繼續）
+       6. `line_4`：`我得快點離開這裡。不知為何，我總感覺要是被會長抓到就完了。`（左鍵結束開幕並交還操作）
+     - `opening_stage` 統一採用字串型別以避免 UPBGE `KX_GameObject` 整數屬性寫入字串失敗。
+     - `round_audio.py` 於 `opening_intro` 期間維持柔和鴨音 BGM 並於 `look_away` 鬼前進時同步播放微弱腳步聲。
+- **驗證與測試**：
+  - 單元測試：`tests.test_minimap`（5 項）、`tests.test_audio`（7 項）、`tests.test_stamina`（6 項）、`game_ui.test_escape_flow`（19 項）共 **37/37 通過**；`tests.test_opening` 新增／更新開場獨白流程與不可跳過側視角驗證（全檔 19/22 通過，另 3 項為既有 v4 手持道具欄斷言未更動）。
+  - UPBGE 前景實機驗證（`smoke_v12`）：`SMOKE_V12_ALL_PASSED` —— 檢視全部 8 張實機截圖，確認 5 句台詞與提示顯示/隱藏完全正確、`-78°` 側視角即使於 `1574×724` 寬螢幕下亦完全將鬼移出畫面、期間鬼由 `[43.5, -42.5, 3.912]` 實際前進 `4.192 m` 至 `[43.605, -38.309, 3.912]` 並於拉回視角後凍結於半步姿勢，且小地圖三處深紅低亮標記於 `lab_open` / `exit_unlocked` 後正確切換為高彩高亮顏色。
+- **建置成品資訊（免版控 `.blend`，可由 `game_ui/build_ghost_scene.py` 重建）**：
+  - **檔案名稱**：`artifacts/ghost-escape_小地圖深紅標記與開場對話.blend`
+  - **檔案大小**：`101,470,369 bytes`（約 `96.8 MB`）
+  - **SHA-256**：`9ea1fbd730a71c6d19d5ff74a5783f00446648cbc0624fc7e80289ac6c8f0c4a`
+
+---
+
+## v13：`ghost-escape_全場景與副空間邊界碰撞修復.blend`
+- **日期**：2026-12-19
+- **基於版本**：`ghost-escape_小地圖深紅標記與開場對話.blend`（累積保留 v12 全功能與修正，並保留 v11／v12 原檔不覆蓋）
+- **物件總數**：176（+3：隱形邊界護牆 `office::Boundary_Guards`、`power::Boundary_Guards`、`lab::Boundary_Guards`）
+- **變更內容**（`game_ui/build_escape.py`）：
+  1. **副空間薄窗／櫃體／桌椅碰撞補齊 (`_SUBSPACE_COLLISION_KEYWORDS` / `_needs_subspace_collision()`)**：
+     - 查明 `import_room()` 舊條件 `min(dims) > 0.04 or is_horizontal_slab` 將三間副空間的薄玻璃窗（`office` 東牆、`lab` 西牆各 8 面）、橫樑窗框、鐵櫃門板／層板、配電盤面板／背板、課桌腿／前擋板、椅殼與助教電腦機殼等歸入 `Static_Visual`（`NO_COLLISION`）。
+     - 新增 `_SUBSPACE_COLLISION_KEYWORDS` 並納入 `collision_batch`（`STATIC`），且刻意排除門扇覆蓋層（如 `Raised lower door panel`、`Old translucent door glass`、`door lower inset`、`door vision glass`、`door glass`）以避免遮擋副空間返程門 `room_return` 互動射線。
+  2. **三間副空間隱形實體邊界護牆 (`build_subspace_boundary_guards()`)**：
+     - `office`：補齊天花板實體層（`Z=[2.82, 3.22]`）、東側窗牆厚背牆（`X=[122.38, 122.72]`），及西側 4 座空心檔案櫃實體包圍盒（`X=[117.65, 118.22]`）。
+     - `power`：補齊天花板實體層（`Z=[3.32, 3.72]`）與配電盤整排實體封箱（`X=[157.58, 158.37], Y=[1.71, 6.48], Z=[0.00, 2.35]`）。
+     - `lab`：補齊均勻天花板實體層（`Z=[2.93, 3.33]`）、西側窗牆厚背牆（`X=[196.02, 196.38]`）與南側大門背牆（`X=[197.70, 198.90], Y=[-0.22, -0.09], Z=[0.00, 2.45]`）。
+  3. **修正系辦鐵撬浮空穿模 (`build_office()`)**：
+     - 將原本浮在半空且穿過 CRT 螢幕的鐵撬 `(118.45, 4.31, 1.35)` 下放平躺於低檔案櫃前方地面 `(118.45, 4.12, 0.063)`（`escape_hitbox` 調整為 `(0.28, 0.72, 0.26)`）。
+  4. **封阻 B1 車道斜坡西側漏口與頂端越牆漏洞 (`build_perimeter_glass_guards()`)**：
+     - 擴大北側鐵捲門碰撞體（`X=[21.20, 30.80], Y=[-6.88, -6.32], Z=[-3.20, 4.00]`），新增西側擋土護牆（`X=[21.425, 22.075], Y=[-12.15, -6.55], Z=[-3.20, 4.00]`）與東側邊緣護牆（`X=[30.04, 30.46], Y=[-10.15, -6.45], Z=[-3.20, 4.00]`），同時保持 `X=31.2` 車道走廊暢通。
+  5. **補強台達 1F 三面過薄牆板 (`build_perimeter_glass_guards()`)**：
+     - 查明大廳展板 `BrickLightWall__86_`（厚 `0.044m`）在東側實測可穿過（`49.8 → 45.107`），且西南外牆 `DarkWall__15__1` 與東北外牆 `DarkWall__38_` 僅厚 `0.036m`（小於單幀步長 `0.085m`）；三處皆新增 `0.28~0.32m` 厚隱形 `STATIC` 背牆／包圍盒。
+- **驗證與測試**：
+  - 網格清理（`sanitize_scene_meshes`）：`cleaned=1, removed_loose_verts=3, clamped_polys=0`。
+  - 單元測試：`tests.test_minimap`、`tests.test_audio`、`tests.test_stamina`、`game_ui.test_escape_flow` 共 **37/37 通過**（`0.214s`）。
+  - BVH 靜態掃描（`verify_bvh_v13.py`）：`office`、`power`、`lab` 皆 `floor_holes=0 ceil_holes=0 perim_holes=0 gaps_360=0`；`delta` `1F_perim_gaps=0`；B1 斜坡 `X=21.25..30.80, Z=-2.0..3.6` 0 缺口（`x=30.85` 位於車道旁外側實牆 `Y=-5.13`）。
+  - UPBGE 前景實機驗證（`verify_v13_live.py`）：`VERIFY_V13_DONE probes=59 fails=0 ray_fails=0` —— **14/14 互動射線全數命中**（含 `office room_return` → `office::Door solid leaf`、`delta cash` → `cash interaction hitbox`），**59/59 碰撞／跳躍／薄牆／天花／B1 斜坡探測全數通過**（`f1_display_wall_W=47.82`、`E=48.78`、`f1_sw_thin_wall_W=19.78`、`f1_ne_thin_wall_E=66.266`、`b1_ramp_farW..farE` 擋於 `Y=-7.149..-7.215`）。
+  - 視覺確認：檢視 `v13_office_crowbar_fixed.png` 確認鐵撬平躺於地面無浮空或穿模。
+- **建置成品資訊（免版控 `.blend`，可由 `game_ui/build_ghost_scene.py` 重建）**：
+  - **檔案名稱**：`artifacts/ghost-escape_全場景與副空間邊界碰撞修復.blend`
+  - **檔案大小**：`101,477,101 bytes`（約 `96.8 MB`）
+  - **SHA-256**：`a46267c1278b935916e8d69ddeb02d0b63af0d59873267048c5f53a8e0ea8f34`

@@ -142,6 +142,57 @@ class OpeningRound(unittest.TestCase):
         self.ui.activate('camera')
         return sockets, processes
 
+    def click_left(self):
+        self.bge.logic.mouse.inputs['left'].activated = True
+        self.ui.update()
+        self.bge.logic.mouse.inputs['left'].activated = False
+
+    def complete_opening_intro(self, on_tick=None):
+        self.assertEqual(self.owner['round_phase'], 'opening_intro')
+        self.assertEqual(self.owner['opening_stage'], 'line_0')
+        self.assertTrue(self.player.suspended)
+        self.clock += 0.25
+        if on_tick:
+            on_tick()
+        self.click_left()
+        self.assertEqual(self.owner['opening_stage'], 'line_1')
+        self.assertTrue(self.player.suspended)
+        self.clock += 0.25
+        if on_tick:
+            on_tick()
+        self.click_left()
+        self.assertEqual(self.owner['opening_stage'], 'look_away')
+        self.assertTrue(self.player.suspended)
+        # Clicking during look_away must NOT skip or advance the dialogue
+        self.clock += 0.40
+        if on_tick:
+            on_tick()
+        self.click_left()
+        self.assertEqual(self.owner['opening_stage'], 'look_away')
+        self.clock += 0.40
+        if on_tick:
+            on_tick()
+        self.ui.update()
+        self.assertEqual(self.owner['opening_stage'], 'snap_back')
+        self.click_left()
+        self.assertEqual(self.owner['opening_stage'], 'snap_back')
+        self.clock += 0.20
+        if on_tick:
+            on_tick()
+        self.ui.update()
+        self.assertEqual(self.owner['opening_stage'], 'line_3')
+        self.assertTrue(self.player.suspended)
+        self.clock += 0.25
+        if on_tick:
+            on_tick()
+        self.click_left()
+        self.assertEqual(self.owner['opening_stage'], 'line_4')
+        self.assertTrue(self.player.suspended)
+        self.clock += 0.25
+        if on_tick:
+            on_tick()
+        self.click_left()
+
     def tracking_frame(self, receiver, sequence=1, opened=False):
         import json
         camera = self.ui.camera
@@ -316,6 +367,12 @@ class OpeningRound(unittest.TestCase):
         self.clock = 1.81
         frame(2)
         self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'opening_intro')
+        seq = [3]
+        def keep_alive():
+            frame(seq[0])
+            seq[0] += 1
+        self.complete_opening_intro(on_tick=keep_alive)
         self.assertEqual(self.owner['round_phase'], 'playing')
         self.assertFalse(self.player.suspended)
         self.assertFalse(process.terminated)
@@ -324,10 +381,11 @@ class OpeningRound(unittest.TestCase):
         self.ui.activate('retry')
         self.assertEqual(self.owner['round_phase'], 'camera_wait')
         self.assertTrue(self.player.suspended)
-        frame(3, old_barrier, True)
+        frame(seq[0], old_barrier, True)
+        seq[0] += 1
         self.ui.update()
         self.assertEqual(self.owner['round_phase'], 'camera_wait')
-        frame(4, opened=False)
+        frame(seq[0], opened=False)
         self.ui.update()
         self.assertEqual(self.owner['round_phase'], 'playing')
         self.assertFalse(self.ui_module.eyes_open(self.scene))
@@ -421,9 +479,22 @@ class OpeningRound(unittest.TestCase):
         self.clock = 43
         self.audio.position = 43
         self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'opening_intro')
+        self.assertTrue(self.player.suspended)
+        self.assertEqual(self.audio.status, 0)
+        self.assertEqual(
+            self.ui_module.OPENING_LINES,
+            (
+                '！這該不會是......會長？',
+                '他似乎看起來沒有想要對我怎樣',
+                '話說......台達館怎麼變成這',
+                '剛才他是不是向我走過來了',
+                '我得快點離開這裡。不知為何，我總感覺要是被會長抓到就完了。',
+            ),
+        )
+        self.complete_opening_intro()
         self.assertEqual(self.owner['round_phase'], 'playing')
         self.assertFalse(self.player.suspended)
-        self.assertEqual(self.audio.status, 0)
         self.ui.update()
         self.assertEqual(self.owner['round_phase'], 'playing')
 
@@ -444,9 +515,12 @@ class OpeningRound(unittest.TestCase):
         self.assertEqual(self.owner['round_phase'], 'intro')
         self.clock = 1.9
         self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'opening_intro')
+        self.assertTrue(self.player.suspended)
+        self.assertEqual(self.audio.status, 0)
+        self.complete_opening_intro()
         self.assertEqual(self.owner['round_phase'], 'playing')
         self.assertFalse(self.player.suspended)
-        self.assertEqual(self.audio.status, 0)
 
     def test_retry_skips_intro_but_menu_restart_replays_it(self):
         self.bge.logic.globalDict['delta_round_ui_retry'] = True

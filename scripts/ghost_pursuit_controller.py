@@ -1372,6 +1372,18 @@ def _aim_camera_at_ghost(camera, ghost, dt, rate=6.5):
         camera.worldOrientation = cur_quat.slerp(target_quat, alpha).to_matrix()
 
 
+def _aim_camera_opening_away(camera, ghost, dt, yaw_rad, rate=12.0):
+    target_pos = _get_ghost_head_world_pos(ghost)
+    look_vec = target_pos - camera.worldPosition
+    flat_vec = Vector((look_vec.x, look_vec.y, 0.0))
+    if flat_vec.length > 1e-4:
+        away_vec = Euler((0.0, 0.0, yaw_rad)).to_matrix() @ flat_vec
+        target_quat = away_vec.to_track_quat('-Z', 'Y')
+        cur_quat = camera.worldOrientation.to_quaternion()
+        alpha = 1.0 - math.exp(-rate * dt)
+        camera.worldOrientation = cur_quat.slerp(target_quat, alpha).to_matrix()
+
+
 def _face_ghost_toward_player(ghost, player, dt):
     to_p = Vector((player.worldPosition.x - ghost.worldPosition.x, player.worldPosition.y - ghost.worldPosition.y, 0.0))
     if to_p.length > 1e-4:
@@ -1391,6 +1403,36 @@ def update_integrated(cont, scene, ghost, player, camera, navmesh, steering):
     ui_owner = scene.objects[round_ui.UI_NAME]
     phase = ui_owner.get(round_ui.PHASE)
     round_view = escape_runtime.get_round().view()
+
+    if phase == round_ui.OPENING_INTRO and round_view.scene == 'delta' and not round_view.ghost_dismissed:
+        stage = ui_owner.get('opening_stage', 0)
+        if stage == 'look_away':
+            if ghost.get('_round_physics_paused', False):
+                ghost.restorePhysics()
+                ghost['_round_physics_paused'] = False
+            ghost['state'] = 'OPENING_ADVANCE'
+            _aim_camera_opening_away(camera, ghost, dt, round_ui.OPENING_LOOK_AWAY_YAW_RAD)
+            move_ghost_along_navmesh(ghost, player, navmesh, cont, steering, dt)
+            update_ghost_walk_animation(ghost, scene, True, dt)
+        elif stage == 'snap_back':
+            ghost['state'] = 'OPENING_FROZEN'
+            stop_ghost_horizontal_motion(ghost, cont, steering, reset_navigation=False)
+            if not ghost.get('_round_physics_paused', False):
+                ghost.suspendPhysics()
+                ghost['_round_physics_paused'] = True
+            update_ghost_walk_animation(ghost, scene, False, dt)
+            _aim_camera_at_ghost(camera, ghost, dt, rate=28.0)
+            _face_ghost_toward_player(ghost, player, dt)
+        else:
+            ghost['state'] = 'OPENING_FROZEN'
+            stop_ghost_horizontal_motion(ghost, cont, steering, reset_navigation=False)
+            if not ghost.get('_round_physics_paused', False):
+                ghost.suspendPhysics()
+                ghost['_round_physics_paused'] = True
+            update_ghost_walk_animation(ghost, scene, False, dt)
+            _aim_camera_at_ghost(camera, ghost, dt, rate=18.0)
+            _face_ghost_toward_player(ghost, player, dt)
+        return
 
     if phase == round_ui.NEGOTIATE_APPROACH and round_view.scene == 'delta' and not round_view.ghost_dismissed:
         if ghost.get('_round_physics_paused', False):

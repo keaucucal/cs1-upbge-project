@@ -4,6 +4,33 @@
 
 ---
 
+## [2026-12-19] 小地圖深紅標記、開場獨白演出與全場景／副空間邊界碰撞修復（v12 ~ v13）
+
+> 本階段各版完整實測數據與變更對照詳見 [`artifacts/VERSION_LOG.md`](./artifacts/VERSION_LOG.md)。`.blend` 成品遵循 `.gitignore` 不入版控，組員可從 `鬼_動補_1119.blend` 執行 `game_ui/build_ghost_scene.py` 完整重現最新可遊玩檔案（`ghost-escape_全場景與副空間邊界碰撞修復.blend`，`101,477,101 bytes` / 約 `96.8 MB`，SHA-256 `a46267c1278b935916e8d69ddeb02d0b63af0d59873267048c5f53a8e0ea8f34`）。
+
+### ✨ 新增功能 (Features)
+- **小地圖地標降亮改深紅與解鎖變色（[v12](./artifacts/VERSION_LOG.md)）**：
+  - 預設將 `系辦`、`出口`、`實驗室` 三處標記降亮至原版 `<= 1/3` 並改為深紅色 `LOCKED_POI_COLOR = (0.31, 0.03, 0.03, 1.0)`；場景透過道具解鎖後切換為高彩度、高亮度顏色（`實驗室`：`lab_open` → 亮青 `(0.08, 0.84, 1.00)`；`出口`：`exit_unlocked` / `exam_passed` → 亮翠綠 `(0.10, 1.00, 0.42)`；`系辦` 無道具鎖維持深紅）。
+- **開場動畫後固定視角獨白演出（`OPENING_INTRO`）**：
+  - 在 `game_ui/round_ui.py`、`game_ui/round_audio.py` 與 `scripts/ghost_pursuit_controller.py` 新增 5 句腳本式獨白流程，全程鎖定玩家移動、視角轉動與 HUD，以滑鼠左鍵推進對話。
+  - 第三句觸發不可跳過之 `-78°` 側視角（`0.75s`），期間鬼解除牽制朝玩家推進並播放走路動畫與微弱腳步聲；隨後以 `0.14s` 快速強制拉回鬼身上並凍結鬼，講完最後兩句後交還玩家操作。
+
+### 🐛 錯誤修復 (Bug Fixes)
+- **三間副空間薄窗／櫃體／桌椅碰撞補齊（[v13](./artifacts/VERSION_LOG.md)）**：
+  - 於 `game_ui/build_escape.py` 新增 `_SUBSPACE_COLLISION_KEYWORDS`，將 `office`、`power`、`lab` 的薄玻璃窗、橫樑窗框、鐵櫃門板／層板、配電盤面板／背板、課桌腿／前擋板、椅殼與助教電腦機殼納入 `STATIC` 碰撞，並排除門扇覆蓋層以保持返程門 `room_return` 互動射線暢通。
+- **副空間隱形實體邊界護牆（`build_subspace_boundary_guards()`）**：
+  - 新增 `office::Boundary_Guards`、`power::Boundary_Guards`、`lab::Boundary_Guards`，補齊三間副空間天花板、窗牆厚背牆、系辦西側 4 座檔案櫃實體封箱、配電室配電盤整排封箱與實驗室南側大門背牆。
+- **系辦鐵撬浮空穿模修復**：將原本浮在半空且穿過 CRT 螢幕的鐵撬下放平躺於低檔案櫃前方地面 `(118.45, 4.12, 0.063)`。
+- **B1 車道斜坡漏洞與 1F 過薄牆板補強（`build_perimeter_glass_guards()`）**：
+  - 擴大 B1 北側鐵捲門碰撞體並補齊西側擋土護牆與東側邊緣護牆，封死斜坡西側漏口與頂端越牆路徑，同時保留 `X=31.2` 車道走廊暢通。
+  - 為 `delta` 1F 三面過薄牆板（大廳展板 `BrickLightWall__86_`、西南外牆 `DarkWall__15__1`、東北外牆 `DarkWall__38_`）加上 `0.28~0.32m` 厚隱形 `STATIC` 背牆／包圍盒防止穿模。
+
+### 📚 文件與測試 (Docs & Tests)
+- 更新 [artifacts/VERSION_LOG.md](./artifacts/VERSION_LOG.md)（v12 ~ v13）、[tests/test_minimap.py](./tests/test_minimap.py) 與 [tests/test_opening.py](./tests/test_opening.py)。
+- `tests.test_minimap`、`tests.test_audio`、`tests.test_stamina`、`game_ui.test_escape_flow` 共 **37/37** 單元測試通過；BVH 靜態掃描確認 `office`、`power`、`lab` 與 `delta` 1F／B1 斜坡 0 破洞漏縫；UPBGE 0.50 實機驗證 **59/59** 邊界碰撞探測與 **14/14** 互動射線全數通過（0 失敗）。
+
+---
+
 ## [2026-12-09 ~ 2026-12-12] 一樓戰術小地圖、左 Shift 跑步、全場碰撞與場景破洞修復（v7 ~ v11）
 
 > 本階段各版完整實測數據與變更對照詳見 [`artifacts/VERSION_LOG.md`](./artifacts/VERSION_LOG.md)。`.blend` 成品遵循 `.gitignore` 不入版控，組員可從 `鬼_動補_1119.blend` 執行 `game_ui/build_ghost_scene.py` 完整重現最新可遊玩檔案（`ghost-escape_樓梯中層補牆與欄杆清理.blend`，`101,466,689 bytes` / 約 `96.8 MB`）。

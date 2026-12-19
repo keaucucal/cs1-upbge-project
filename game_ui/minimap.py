@@ -13,12 +13,45 @@ MAP_SPAN = MAP_MAX_X - MAP_MIN_X  # 55.0 m
 MINIMAP_FRAME_RECT = (14, 14, 196, 196)
 MINIMAP_RECT = (16, 16, 192, 192)
 
-# 1F Points of Interest: (id, label, (wx, wy), rgba)
+# 1F Points of Interest: (id, label, (wx, wy), unlocked_rgba)
+# All markers start as dim dark red (<= 1/3 brightness of the previous colors)
+# and switch to these bright, high-saturation colors once unlocked via items.
+LOCKED_POI_COLOR = (0.31, 0.03, 0.03, 1.0)
 MINIMAP_POIS = (
-    ('office', '系辦', (21.20, -21.86), (1.00, 0.78, 0.28, 1.0)),
-    ('exit', '出口', (44.23, -12.46), (0.28, 0.96, 0.56, 1.0)),
-    ('lab', '實驗室', (46.47, -49.12), (0.34, 0.78, 1.00, 1.0)),
+    ('office', '系辦', (21.20, -21.86), (1.00, 0.76, 0.08, 1.0)),
+    ('exit', '出口', (44.23, -12.46), (0.10, 1.00, 0.42, 1.0)),
+    ('lab', '實驗室', (46.47, -49.12), (0.08, 0.84, 1.00, 1.0)),
 )
+
+
+def is_poi_unlocked(poi_id, view):
+    """Return True once the given 1F scene has been unlocked through gameplay items."""
+    if view is None:
+        return False
+    if poi_id == 'lab':
+        return bool(getattr(view, 'lab_open', False))
+    if poi_id == 'exit':
+        return bool(getattr(view, 'exit_unlocked', False) or getattr(view, 'exam_passed', False))
+    return False
+
+
+def poi_style(poi_id, unlocked_col, view, pulse=0.5):
+    """Return RGBA colors (outer, mid, core, label) for a minimap POI marker."""
+    if is_poi_unlocked(poi_id, view):
+        r, g, b = unlocked_col[0], unlocked_col[1], unlocked_col[2]
+        return (
+            (r, g, b, 0.24 + 0.12 * pulse),
+            (r, g, b, 0.52),
+            (min(1.0, r + 0.16), min(1.0, g + 0.16), min(1.0, b + 0.16), 1.0),
+            (min(1.0, r * 0.65 + 0.35), min(1.0, g * 0.65 + 0.35), min(1.0, b * 0.65 + 0.35), 1.0),
+        )
+    r, g, b = LOCKED_POI_COLOR[0], LOCKED_POI_COLOR[1], LOCKED_POI_COLOR[2]
+    return (
+        (r, g, b, 0.06 + 0.03 * pulse),
+        (r, g, b, 0.15),
+        (r, g, b, 0.85),
+        (r, min(1.0, g + 0.01), min(1.0, b + 0.01), 0.82),
+    )
 
 # 1F main stairwell mouth segment & outside approach thresholds (7.0m -> mouth)
 _MAIN_STAIR_MOUTH_X0 = 35.00
@@ -286,29 +319,24 @@ def _refresh_noise_frame(now_t, noise_level):
     )
 
 
-def _draw_pois(ui, now_t):
+def _draw_pois(ui, now_t, view=None):
     rx, ry, rw, rh = MINIMAP_RECT
     pulse = 0.5 + 0.5 * math.sin(now_t * 3.4)
     font = ui._ui_font() if hasattr(ui, '_ui_font') else 0
-    for idx, (_pid, label, (wx, wy), col) in enumerate(MINIMAP_POIS):
+    for idx, (pid, label, (wx, wy), col) in enumerate(MINIMAP_POIS):
         px, py = world_to_minimap(wx, wy, (rx, ry, rw, rh), clamp_margin=5.0)
         p_phase = 0.5 + 0.5 * math.sin(now_t * 3.4 + idx * 1.3)
         outer_r = 7.2 + 1.6 * p_phase
         mid_r = 4.6
         core_r = 2.6
-        ui.draw_primitives('TRI_FAN', _circle_fan(px, py, outer_r, 16), (col[0], col[1], col[2], 0.20 + 0.10 * pulse))
-        ui.draw_primitives('TRI_FAN', _circle_fan(px, py, mid_r, 14), (col[0], col[1], col[2], 0.46))
-        ui.draw_primitives('TRI_FAN', _circle_fan(px, py, core_r, 12), (min(1.0, col[0] + 0.25), min(1.0, col[1] + 0.25), min(1.0, col[2] + 0.25), 0.98))
+        outer_col, mid_col, core_col, label_col = poi_style(pid, col, view, pulse)
+        ui.draw_primitives('TRI_FAN', _circle_fan(px, py, outer_r, 16), outer_col)
+        ui.draw_primitives('TRI_FAN', _circle_fan(px, py, mid_r, 14), mid_col)
+        ui.draw_primitives('TRI_FAN', _circle_fan(px, py, core_r, 12), core_col)
         if hasattr(ui, 'text'):
             tx = px - 30.0 if px > rx + rw - 42.0 else px + 7.0
             ty = py + 4.0
             ui.text(label, tx + 1.0, ty + 1.0, 11, font=font, color=(0.02, 0.03, 0.04, 0.85))
-            label_col = (
-                min(1.0, col[0] * 0.45 + 0.55),
-                min(1.0, col[1] * 0.45 + 0.55),
-                min(1.0, col[2] * 0.45 + 0.55),
-                0.96,
-            )
             ui.text(label, tx, ty, 11, font=font, color=label_col)
 
 
@@ -405,7 +433,7 @@ def draw_minimap(ui, view):
                 ui.image_tinted(map_tex, MINIMAP_RECT, (1.0, 1.0, 1.0, 0.82))
             else:
                 ui.image(map_tex, MINIMAP_RECT)
-        _draw_pois(ui, now_t)
+        _draw_pois(ui, now_t, view)
         if player_pos is not None:
             _draw_player_arrow(ui, player_pos, facing_dir)
 

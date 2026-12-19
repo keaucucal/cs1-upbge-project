@@ -283,7 +283,7 @@ class RoundAudio:
             bgm_scale = BGM_DUCK_BY_ROOM.get(room, 1.0)
         elif phase == 'negotiate_approach':
             bgm_scale = 0.65
-        elif phase in ('exam_paper', 'dialog', 'negotiate_fade'):
+        elif phase in ('exam_paper', 'dialog', 'negotiate_fade', 'opening_intro'):
             bgm_scale = BGM_DUCK_BY_ROOM.get(room, 0.5) * 0.65
         else:
             bgm_scale = 0.0
@@ -324,7 +324,7 @@ class RoundAudio:
             virt_foot_dist = 25.0 - 23.0 * p
             g_scale = ghost_distance_gain(virt_foot_dist)
             g_pitch = 1.0 + 0.25 * p
-        elif phase in ('playing', 'negotiate_approach') and room == 'delta' and ghost_moving:
+        elif phase in ('playing', 'negotiate_approach', 'opening_intro') and room == 'delta' and ghost_moving:
             g_scale = ghost_distance_gain(ghost_distance)
             g_pitch = 1.0 if ghost_speed is None else max(0.75, min(1.45, float(ghost_speed) / GHOST_FOOT_REF_SPEED))
         else:
