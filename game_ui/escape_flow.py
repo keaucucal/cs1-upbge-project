@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from typing import Optional
 
-CASH_STATUS_HINT = '持鈔票對鬼按E可與之談判(無距離限制)'
+CASH_STATUS_HINT = '持鈔票對會長按E可與之談判(無距離限制)'
 
 ITEM_REGISTRY = {
     'key': {'label': '鑰匙', 'icon': 'key.png'},
@@ -181,7 +181,7 @@ class EscapeRound:
             if self.ghost_dismiss_reason is None:
                 self.ghost_dismiss_reason = 'exam'
             self.exit_unlocked = True
-            self.message = '驗證通過！會長權限已撤銷，鬼已退散，無需 USB 即可離館'
+            self.message = '驗證通過！會長權限已撤銷，會長已退散，無需 USB 即可離館'
             return 'passed'
         if answer == 'YES':
             if self.ghost_dismissed:
@@ -199,7 +199,7 @@ class EscapeRound:
         self._consume_item('cash')
         self.ghost_dismissed = True
         self.ghost_dismiss_reason = 'negotiated'
-        self.message = '鬼收下系學會費後消失了，現在可以安心尋找逃脫方法'
+        self.message = '會長收下系學會費後消失了，現在可以安心尋找逃脫方法'
         return True
 
     def finish(self, outcome):
@@ -233,7 +233,7 @@ class EscapeRound:
         if self.exit_unlocked and not self.exam_passed:
             objective = '已持有 USB，手持 USB 前往台達正門出口逃脫'
         if self.exam_passed:
-            objective = '會長權限已撤銷、鬼已退散，無需 USB 即可直接從台達正門離館（結局二）'
+            objective = '會長權限已撤銷、會長已退散，無需 USB 即可直接從台達正門離館（結局二）'
         cash_hint = CASH_STATUS_HINT if 'cash' in self.hotbar else ''
         return RoundView(
             self.scene, self.spawn, inventory, pickups, objective, self.message,

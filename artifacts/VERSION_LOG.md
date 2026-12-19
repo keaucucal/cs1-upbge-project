@@ -342,3 +342,84 @@
   - **檔案名稱**：`artifacts/ghost-escape_全場景與副空間邊界碰撞修復.blend`
   - **檔案大小**：`101,477,101 bytes`（約 `96.8 MB`）
   - **SHA-256**：`a46267c1278b935916e8d69ddeb02d0b63af0d59873267048c5f53a8e0ea8f34`
+
+---
+
+## v14：`ghost-escape_開場運鏡逐字對話與會長用詞.blend`
+- **日期**：2026-12-19
+- **基於版本**：`ghost-escape_全場景與副空間邊界碰撞修復.blend`（累積保留 v13 全功能與碰撞修復，並保留 v11–v13 原檔不覆蓋）
+- **物件總數**：176
+- **變更內容**：
+  1. **開場轉頭運鏡重做（`game_ui/round_ui.py`、`scripts/ghost_pursuit_controller.py`）**：
+     - 改為緩慢立方減速（cubic ease-out）轉頭（`OPENING_LOOK_AWAY_TURN_DURATION = 1.35s`），越轉越慢，轉到底停留 `OPENING_LOOK_AWAY_HOLD_DURATION = 0.40s`（總長 `1.75s`），轉回時維持既有快速拉回（`OPENING_SNAP_BACK_DURATION = 0.14s`, `rate=28.0`）。
+     - 新增 `_opening_edge_yaw_rad()` 依目前視窗投影矩陣計算偏轉角（`OPENING_LOOK_AWAY_EDGE_RATIO = 0.80`、備援 `-41°`），使轉到底時會長仍留在畫面左側邊緣可見；並於偏轉 `0.12s` 後解除凍結開始逼近。
+  2. **小地圖深紅標記亮度調升至 1.4×、白字地名與解鎖亮紅光點（`game_ui/minimap.py`）**：
+     - `LOCKED_POI_COLOR` 由 `(0.31, 0.03, 0.03, 1.0)` 調升為 `(0.434, 0.042, 0.042, 1.0)`，光暈透明度同步提升 1.4×（外圈 `0.084 + 0.042 * pulse`、內圈 `0.21`）。
+     - 地點名稱文字全部改為白字 `POI_LABEL_COLOR = (1.00, 1.00, 1.00, 0.95)`（鎖定與解鎖皆維持白字）。
+     - 副場景透過道具解鎖後，標記圓點統一切換為亮紅色 `UNLOCKED_POI_COLOR = (1.00, 0.14, 0.14, 1.0)`（外圈 `0.28 + 0.14 * pulse`、內圈 `0.58`）；依指示直接原地更新 v14 `.blend`（`save_version = 0`，不產生備份）。
+  3. **對話框全面改為快速逐字顯示、更新文本與提示字樣（`game_ui/round_ui.py`）**：
+     - 新增 `typewriter_text()`（`DIALOG_TYPEWRITER_DURATION = 0.24s`，每句話皆於 `0.30s` 內完全顯示），套用至 `OPENING_INTRO`、`DIALOG` 與 `EXAM_WRONG`，並追蹤 `dialog_line_started`（`look_away → snap_back` 不重置以避免重複打字）。
+     - 更新開場台詞：
+       - `這該不會是，會長？`
+       - `......他似乎沒有想要對我怎麼樣`
+       - `話說，台達館怎麼變成這——`
+       - `剛才他是不是向我走過來了`
+       - `我得快點離開這裡。不知為何，我總感覺要是被會長抓到就完了。`
+     - 對話框繼續提示由 `點擊滑鼠左鍵繼續` 改為 `left click`（完整顯示後才出現）。
+  4. **玩家可見文字全面將「鬼」替換為「會長」（`game_ui/round_ui.py`、`game_ui/escape_flow.py`、`game_ui/escape_runtime.py`）**：
+     - 談判對話框說話者 `鬼（會長）` → `會長`。
+     - 標題畫面與面板：`鬼速設定：` → `會長速度：`、`鬼移動速度` → `會長移動速度`。
+     - `CASH_STATUS_HINT` → `持鈔票對會長按E可與之談判(無距離限制)`，互動提示 `E 與鬼談判` → `E 與會長談判`，考卷／談判訊息與目標文字亦全部替換為 `會長`（內部檔名與物件識別名保留不變）。
+- **驗證與測試**：
+  - 單元測試（原地更新後複測）：`tests.test_minimap`、`tests.test_audio`、`tests.test_stamina`、`game_ui.test_escape_flow` 共 **37/37 通過**（`0.080s`）；`tests.test_opening` 開場流程／逐字顯示／會長用詞 **4/4 通過**（`0.374s`）。
+  - 小地圖實機截圖複驗（`verify_minimap_white_red`）：確認鎖定時三處光點為低亮深紅、文字皆為白字；解鎖 `實驗室` 與 `出口` 後圓點轉亮紅色、文字維持白字，`系辦` 保持深紅。
+  - UPBGE 前景實機煙霧測試（`smoke_v14`）：`SMOKE_V14_DONE {"ok": true, "shots": 9, "ghost_moved_m": 8.234, "snap_shift_m": 0.087, "speaker": "會長"}`：
+    - 運鏡角速度實測：`t=0.022→0.302s` 為 `80.4°/s`、`t=0.710→1.118s` 降至 `11.6°/s`、`t=1.341→1.739s` 停留期穩定保持 `-132.18°`（位移 `0.00°`）。
+    - 會長於 `look_away` 期間前進 `8.234 m`（`-42.5 → -34.269`），拉回後凍結於 `-34.182`。
+    - 目視檢視全部 9 張實機截圖，確認標題會長速度面板、新開場台詞、`left click`、轉到底時會長位於畫面左緣、1.4× 深紅小地圖標記與談判對話框說話者 `會長` 皆正確無誤。（註：首幀因 Shader 編譯導致 `02_opening_line0_typing.png` 截於 `>0.24s` 後，逐字顯示邏輯已由單元測試完整驗證。）
+- **建置成品資訊（免版控 `.blend`，可由 `game_ui/build_ghost_scene.py` 重建）**：
+  - **檔案名稱**：`artifacts/ghost-escape_開場運鏡逐字對話與會長用詞.blend`
+  - **檔案大小**：`101,242,072 bytes`（約 `96.6 MB`）
+  - **SHA-256**：`cbba0a4d8b9fa2882e49c36fb634fbe49a76e07aa964c591177f2bff9259ed21`
+
+---
+
+## v15：`ghost-escape_樓梯口尋路防打轉修復.blend`
+- **日期**：2026-12-19
+- **基於版本**：`ghost-escape_開場運鏡逐字對話與會長用詞.blend`（依指示保留 v14 原檔作為備份，不覆蓋）
+- **物件總數**：176
+- **變更檔案**：`scripts/ghost_pursuit_controller.py`、`tests/test_stair_navigation.py`
+- **根因診斷與修復內容**：
+  1. **主樓梯口進出與折返打轉修復 (`scripts/ghost_pursuit_controller.py`)**：
+     - 調整 `STAIR_NODES_1F_TO_B1[0]` 至 `(36.25, -21.20, 3.26)`、`[1]` 至 `(36.20, -22.85, 3.15)`，並擴大 `_is_in_stairwell_volume()` 第一段咽喉範圍（`35.00 <= x <= 37.25, -25.50 <= y <= -22.05, foot_z >= 2.50`）。
+     - 新增 `_has_passed_stair_node()` 單調前進與中段初始節點跳過判定，搭配 1F（`y >= -21.45`）與 B1（`x <= 34.50`）出口遲滯條件，防止會長在樓梯口倒退回上一節點並原地 180° 打轉。
+     - 對齊 `F1_OBSTACLE_AABBS[0]` 北緣（`-22.00`）與 `[5]` 南緣（`-22.50`），`WAYPOINT_REACH_XY = 0.35`、`F1_OBSTACLE_CLEARANCE = 0.48`、`_nav_wp_cache` TTL 縮短為 `2` 幀。
+  2. **東北側鈔票樓梯口死循環修復 (`scripts/ghost_pursuit_controller.py`)**：
+     - 於 `F1_OBSTACLE_AABBS` 新增東北側鈔票樓梯圍牆盒 `(52.12, 60.72, -14.70, -11.95, False)`，並新增 `_is_in_cash_stairwell_volume()` 與黏著進入旗標 `_cash_stair_entered`（經東側入口 `cash_mouth = (62.00, -13.30, 3.26)` 進入）。
+  3. **轉角雙軸吸附與 Dijkstra 提早切角修復 (`scripts/ghost_pursuit_controller.py`)**：
+     - `_pad_point_outside_boxes()` 改為最近單軸外推，移除雙軸吸附至轉角的舊邏輯，避免經過障礙側緣時把路徑點往後拉回轉角造成 180° 折返。
+     - `_select_next_navmesh_waypoint()` 跳過 Detour 起點 `waypoints[0]`，並新增帶法向距離限制（`perp <= 0.45`）之單調越點跳過判定，避免回頭選取身後轉角點。
+     - `_detour_segment_around_obstacles()` 將 `core_m` 由 `0.08` 提升至 `0.28`，並為轉角單調跳過補上 `perp <= 0.28` 護欄，避免尚未繞過牆角便提早切過 `BrickLightWall__1_` 實體邊緣。
+  4. **西側狹窄門框防擦撞與置中引導 (`scripts/ghost_pursuit_controller.py`)**：
+     - `_steer_with_wall_gliding()` 加入切線方向遲滯（`_wall_slide_dir`）、狹窄門框偵測（左右觸鬚同時命中對向牆面時保留前進分量自動置中，且僅於 `center_hit_d < 0.42` 才觸發 90° 切線翻轉），並於 `_escape_timer > 0` 期間略過觸鬚滑行。
+     - 於 `F1_OBSTACLE_AABBS` 補齊西側走廊門框南側門柱 `(31.50, 31.90, -22.00, -20.82, False)`，使繞行路徑自動外推 0.48m 至門洞中央 `Y = -20.34`，避免 `findPath()` 貼南側門柱 `(31.85, -20.91)` 卡住。
+- **驗證與測試**：
+  - **單元測試**：擴充 `tests/test_stair_navigation.py`（共 10 項樓梯與尋路防打轉測試），搭配 `tests.test_minimap`、`tests.test_audio`、`tests.test_stamina`、`game_ui.test_escape_flow` 與 `tests.test_opening` 4 項開場測試，共 **51/51 通過**（`0.435s`）。
+  - **UPBGE 前景實機 13 組樓梯口測試（`diag_stair_before.json` v14 vs `diag_stair_after.json` v15 成品）**：
+    - 整體結果：**13/13 `reached=True`、`slow_ticks=0`、`esc_ticks=0`**，所有案例 `worst_18t_spin` 皆降至 `55.1°`～`111.3°`（`net_xy >= 1.251m`）。
+    - 重點改善案例：
+
+      | 測試案例 | v14 修復前（`worst_18t_spin` / 狀態） | v15 修復後（`worst_18t_spin` / 狀態） |
+      | :--- | :--- | :--- |
+      | `1f_ne_cash_stair_mouth` | `reached=False`, `398.3°`, `net=0.377m`, `esc=43`, `slow=13` | `reached=True`, `111.3°`, `net=1.304m`, `esc=0`, `slow=0` |
+      | `1f_to_b1_from_east` | `reached=True`, `269.7°`, `net=0.463m`, `total_dyaw=503.3°` | `reached=True`, `72.9°`, `net=1.303m`, `total_dyaw=240.1°` |
+      | `b1_to_1f_exit_west` | `reached=True`, `204.3°`, `net=0.087m`, `total_dyaw=401.9°` | `reached=True`, `99.7°`, `net=1.302m`, `total_dyaw=190.2°` |
+      | `b1_to_1f_exit_north` | `reached=True`, `201.5°`, `net=0.079m`, `total_dyaw=323.5°` | `reached=True`, `55.1°`, `net=1.310m`, `total_dyaw=103.4°` |
+      | `b1_to_1f_exit_south` | `reached=True`, `177.3°`, `net=1.361m`, `total_dyaw=407.2°` | `reached=True`, `90.9°`, `net=1.341m`, `total_dyaw=258.1°` |
+      | `1f_to_b1_from_west` | `reached=True`, `67.8°`, `net=1.296m`, `total_dyaw=200.1°` | `reached=True`, `61.5°`, `net=1.303m`, `total_dyaw=176.7°` |
+      | `1f_to_b1_from_atrium_S` | `reached=True`, `104.2°`, `net=1.297m` | `reached=True`, `111.1°`, `net=1.298m` |
+- **建置成品資訊（免版控 `.blend`，可由 `game_ui/build_ghost_scene.py` 重建）**：
+  - **檔案名稱**：`artifacts/ghost-escape_樓梯口尋路防打轉修復.blend`
+  - **檔案大小**：`101,481,621 bytes`（約 `96.8 MB`）
+  - **SHA-256**：`53fb965d71ee2347adce3c055146f44c4676897a29b7d79910a5790b2bae9f92`
+  - **備份保留**：v14 `artifacts/ghost-escape_開場運鏡逐字對話與會長用詞.blend`（`101,242,072 bytes`，SHA-256 `cbba0a4d8b9fa2882e49c36fb634fbe49a76e07aa964c591177f2bff9259ed21`）完整保留未動。

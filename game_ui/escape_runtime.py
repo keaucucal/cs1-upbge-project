@@ -519,7 +519,7 @@ def update(scene):
                 import ghost_pursuit_controller as gpc
                 center_hit, _, _ = gpc.cast_reticle_ray(camera, player)
                 if gpc.check_hollow_circle_direct_gaze(camera, player, ghost, center_hit):
-                    _prompt = 'E 與鬼談判'
+                    _prompt = 'E 與會長談判'
                     _set_highlight(scene, None)
                     if bge.logic.keyboard.inputs[bge.events.EKEY].activated:
                         import round_ui

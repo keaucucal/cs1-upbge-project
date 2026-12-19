@@ -14,13 +14,15 @@ MINIMAP_FRAME_RECT = (14, 14, 196, 196)
 MINIMAP_RECT = (16, 16, 192, 192)
 
 # 1F Points of Interest: (id, label, (wx, wy), unlocked_rgba)
-# All markers start as dim dark red (<= 1/3 brightness of the previous colors)
-# and switch to these bright, high-saturation colors once unlocked via items.
-LOCKED_POI_COLOR = (0.31, 0.03, 0.03, 1.0)
+# All markers start as dim dark red (1.4x brighter than v12's dim dark red),
+# switch to bright red once unlocked via items, and keep white label text.
+LOCKED_POI_COLOR = (0.434, 0.042, 0.042, 1.0)
+UNLOCKED_POI_COLOR = (1.00, 0.14, 0.14, 1.0)
+POI_LABEL_COLOR = (1.00, 1.00, 1.00, 0.95)
 MINIMAP_POIS = (
-    ('office', '系辦', (21.20, -21.86), (1.00, 0.76, 0.08, 1.0)),
-    ('exit', '出口', (44.23, -12.46), (0.10, 1.00, 0.42, 1.0)),
-    ('lab', '實驗室', (46.47, -49.12), (0.08, 0.84, 1.00, 1.0)),
+    ('office', '系辦', (21.20, -21.86), UNLOCKED_POI_COLOR),
+    ('exit', '出口', (44.23, -12.46), UNLOCKED_POI_COLOR),
+    ('lab', '實驗室', (46.47, -49.12), UNLOCKED_POI_COLOR),
 )
 
 
@@ -40,17 +42,17 @@ def poi_style(poi_id, unlocked_col, view, pulse=0.5):
     if is_poi_unlocked(poi_id, view):
         r, g, b = unlocked_col[0], unlocked_col[1], unlocked_col[2]
         return (
-            (r, g, b, 0.24 + 0.12 * pulse),
-            (r, g, b, 0.52),
+            (r, g, b, 0.28 + 0.14 * pulse),
+            (r, g, b, 0.58),
             (min(1.0, r + 0.16), min(1.0, g + 0.16), min(1.0, b + 0.16), 1.0),
-            (min(1.0, r * 0.65 + 0.35), min(1.0, g * 0.65 + 0.35), min(1.0, b * 0.65 + 0.35), 1.0),
+            POI_LABEL_COLOR,
         )
     r, g, b = LOCKED_POI_COLOR[0], LOCKED_POI_COLOR[1], LOCKED_POI_COLOR[2]
     return (
-        (r, g, b, 0.06 + 0.03 * pulse),
-        (r, g, b, 0.15),
+        (r, g, b, 0.084 + 0.042 * pulse),
+        (r, g, b, 0.21),
         (r, g, b, 0.85),
-        (r, min(1.0, g + 0.01), min(1.0, b + 0.01), 0.82),
+        POI_LABEL_COLOR,
     )
 
 # 1F main stairwell mouth segment & outside approach thresholds (7.0m -> mouth)

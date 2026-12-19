@@ -109,20 +109,25 @@ class MinimapTests(unittest.TestCase):
 
         game = EscapeRound()
         init_view = game.view()
+        self.assertEqual(minimap.LOCKED_POI_COLOR, (0.434, 0.042, 0.042, 1.0))
+        self.assertEqual(minimap.UNLOCKED_POI_COLOR, (1.00, 0.14, 0.14, 1.0))
+        self.assertEqual(minimap.POI_LABEL_COLOR, (1.00, 1.00, 1.00, 0.95))
         for pid, _label, _coords, unlocked_col in minimap.MINIMAP_POIS:
             self.assertFalse(minimap.is_poi_unlocked(pid, None))
             self.assertFalse(minimap.is_poi_unlocked(pid, init_view))
             outer, mid, core, label = minimap.poi_style(pid, unlocked_col, init_view, pulse=0.5)
-            # Dark red hue with brightness <= 1/3 of previous bright markers (old V=0.96..1.00, Y>=0.70)
-            for col in (outer, mid, core, label):
+            # 1.4x brighter dim dark red hue for dots; white text for labels
+            for col in (outer, mid, core):
                 self.assertGreater(col[0], col[1] * 5.0)
                 self.assertGreater(col[0], col[2] * 5.0)
-                self.assertLessEqual(max(col[:3]), 1.0 / 3.0)
-                self.assertLessEqual(lum(col), 0.70 / 3.0)
-            self.assertLessEqual(outer[3], 0.25 / 3.0)
-            self.assertLessEqual(mid[3], 0.46 / 3.0)
+                self.assertGreaterEqual(max(col[:3]), 0.40)
+                self.assertLessEqual(max(col[:3]), 0.46)
+                self.assertLessEqual(lum(col), 0.14)
+            self.assertLessEqual(outer[3], 0.13)
+            self.assertLessEqual(mid[3], 0.22)
+            self.assertEqual(label, minimap.POI_LABEL_COLOR)
 
-        # Unlock lab via crowbar + power -> lab marker shifts to vivid bright color; exit stays dark red
+        # Unlock lab via crowbar + power -> lab dot shifts to bright red; label stays white; exit stays dark red
         game.interact('office_door')
         game.interact('key')
         game.interact('crowbar')
@@ -143,17 +148,25 @@ class MinimapTests(unittest.TestCase):
         exit_col = dict((pid, col) for pid, _l, _c, col in minimap.MINIMAP_POIS)['exit']
         lab_locked = minimap.poi_style('lab', lab_col, init_view, pulse=0.5)
         lab_unlocked = minimap.poi_style('lab', lab_col, lab_view, pulse=0.5)
-        self.assertGreater(lum(lab_unlocked[2]), lum(lab_locked[2]) * 4.0)
-        self.assertGreater(max(lab_unlocked[2][:3]) - min(lab_unlocked[2][:3]), 0.6)
+        for col in lab_unlocked[:3]:
+            self.assertGreaterEqual(col[0], 0.95)
+            self.assertGreater(col[0], col[1] * 3.0)
+            self.assertGreater(col[0], col[2] * 3.0)
+        self.assertGreater(lum(lab_unlocked[2]), lum(lab_locked[2]) * 3.0)
+        self.assertEqual(lab_unlocked[3], minimap.POI_LABEL_COLOR)
         self.assertEqual(minimap.poi_style('exit', exit_col, lab_view, pulse=0.5)[2][:3], minimap.LOCKED_POI_COLOR[:3])
 
-        # Unlock exit via USB -> exit marker shifts to vivid bright color
+        # Unlock exit via USB -> exit dot shifts to bright red; label stays white
         game.interact('usb')
         exit_view = game.view()
         self.assertTrue(minimap.is_poi_unlocked('exit', exit_view))
         exit_unlocked = minimap.poi_style('exit', exit_col, exit_view, pulse=0.5)
-        self.assertGreater(lum(exit_unlocked[2]), lum(lab_locked[2]) * 4.0)
-        self.assertGreater(max(exit_unlocked[2][:3]) - min(exit_unlocked[2][:3]), 0.6)
+        for col in exit_unlocked[:3]:
+            self.assertGreaterEqual(col[0], 0.95)
+            self.assertGreater(col[0], col[1] * 3.0)
+            self.assertGreater(col[0], col[2] * 3.0)
+        self.assertGreater(lum(exit_unlocked[2]), lum(lab_locked[2]) * 3.0)
+        self.assertEqual(exit_unlocked[3], minimap.POI_LABEL_COLOR)
 
 
 if __name__ == '__main__':

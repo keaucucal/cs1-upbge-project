@@ -17,17 +17,35 @@ PHASE = "round_phase"
 RETRY_KEY = "delta_round_ui_retry"
 TITLE, INTRO, PLAYING, SUCCESS, FAILURE = "title", "intro", "playing", "success", "failure"
 OPENING_INTRO = 'opening_intro'
-OPENING_LOOK_AWAY_DURATION = 0.75
+OPENING_LOOK_AWAY_TURN_DURATION = 1.35
+OPENING_LOOK_AWAY_HOLD_DURATION = 0.40
+OPENING_LOOK_AWAY_DURATION = OPENING_LOOK_AWAY_TURN_DURATION + OPENING_LOOK_AWAY_HOLD_DURATION
 OPENING_SNAP_BACK_DURATION = 0.14
+OPENING_GHOST_UNFREEZE_DELAY = 0.12
 OPENING_DIALOG_COOLDOWN = 0.18
-OPENING_LOOK_AWAY_YAW_RAD = math.radians(-78.0)
+OPENING_LOOK_AWAY_EDGE_RATIO = 0.80
+OPENING_LOOK_AWAY_YAW_RAD = math.radians(-41.0)
+DIALOG_TYPEWRITER_DURATION = 0.24
 OPENING_LINES = (
-    '！這該不會是......會長？',
-    '他似乎看起來沒有想要對我怎樣',
-    '話說......台達館怎麼變成這',
+    '這該不會是，會長？',
+    '......他似乎沒有想要對我怎麼樣',
+    '話說，台達館怎麼變成這——',
     '剛才他是不是向我走過來了',
     '我得快點離開這裡。不知為何，我總感覺要是被會長抓到就完了。',
 )
+
+
+def typewriter_text(line, elapsed, duration=DIALOG_TYPEWRITER_DURATION):
+    """Reveal dialog characters rapidly so every line finishes within 0.30s."""
+    if not line:
+        return ''
+    eff_dur = min(duration, max(0.12, len(line) * 0.022))
+    if eff_dur <= 0.0 or elapsed >= eff_dur:
+        return line
+    if elapsed <= 0.0:
+        return line[:1]
+    count = max(1, min(len(line), int(math.floor((elapsed / eff_dur) * len(line))) + 1))
+    return line[:count]
 WAITING = 'camera_wait'
 CAMERA_FAULT = 'camera_fault'
 CAPTURE = 'capture'
@@ -202,6 +220,7 @@ def begin_opening_intro(scene):
     owner['opening_stage'] = 'line_0'
     owner['opening_stage_started'] = now
     owner['dialog_opened_at'] = now
+    owner['dialog_line_started'] = now
     player = scene.objects.get(PLAYER_NAME)
     if player is not None:
         player.suspendPhysics()
@@ -221,24 +240,28 @@ def begin_opening_intro(scene):
 
 def enter_negotiation_dialog(scene):
     """Hide all HUD and start the two-line cash negotiation dialogue."""
+    now = bge.logic.getRealTime()
     owner = scene.objects[UI_NAME]
     owner[PHASE] = DIALOG
-    owner['dialog_speaker'] = '鬼（會長）'
+    owner['dialog_speaker'] = '會長'
     owner['dialog_lines'] = ['原來你是來拿系學會費的。', '早這樣說，我也不用費這麼大的勁。']
     owner['dialog_index'] = 0
     owner['dialog_next'] = NEGOTIATE_FADE
-    owner['dialog_opened_at'] = bge.logic.getRealTime()
+    owner['dialog_opened_at'] = now
+    owner['dialog_line_started'] = now
 
 
 def enter_safe_wrong_dialog(scene):
     """Play safe self-dialogue when answering exam wrong after ghost was already negotiated away."""
+    now = bge.logic.getRealTime()
     owner = scene.objects[UI_NAME]
     owner[PHASE] = DIALOG
     owner['dialog_speaker'] = '你'
     owner['dialog_lines'] = ['（答案好像...不是這個...還好剛剛已經把學長打發走了）']
     owner['dialog_index'] = 0
     owner['dialog_next'] = PLAYING
-    owner['dialog_opened_at'] = bge.logic.getRealTime()
+    owner['dialog_opened_at'] = now
+    owner['dialog_line_started'] = now
 
 
 def begin_escape(scene):
@@ -526,6 +549,7 @@ class RoundUI(bge.types.KX_PythonComponent):
             self.object['opening_stage'] = ''
             self.object['opening_stage_started'] = 0.0
             self.object['dialog_opened_at'] = 0.0
+            self.object['dialog_line_started'] = 0.0
             self._horror_buildup = None
             self._last_exam_wrong_t = None
             self.intro_error = None
@@ -691,19 +715,23 @@ class RoundUI(bge.types.KX_PythonComponent):
                     self.object['opening_stage'] = 'line_3'
                     self.object['opening_stage_started'] = now
                     self.object['dialog_opened_at'] = now
+                    self.object['dialog_line_started'] = now
             elif now - opened >= OPENING_DIALOG_COOLDOWN and left_mouse.activated:
                 self.audio.play_sfx('ui_click')
                 if stage == 'line_0':
                     self.object['opening_stage'] = 'line_1'
                     self.object['opening_stage_started'] = now
                     self.object['dialog_opened_at'] = now
+                    self.object['dialog_line_started'] = now
                 elif stage == 'line_1':
                     self.object['opening_stage'] = 'look_away'
                     self.object['opening_stage_started'] = now
+                    self.object['dialog_line_started'] = now
                 elif stage == 'line_3':
                     self.object['opening_stage'] = 'line_4'
                     self.object['opening_stage_started'] = now
                     self.object['dialog_opened_at'] = now
+                    self.object['dialog_line_started'] = now
                 else:
                     escape_runtime.sync_player_camera_from_world(
                         self.player, self.scene.objects.get(GAME_CAMERA)
@@ -808,6 +836,8 @@ class RoundUI(bge.types.KX_PythonComponent):
                 idx = self.object.get('dialog_index', 0) + 1
                 if idx < len(lines):
                     self.object['dialog_index'] = idx
+                    self.object['dialog_opened_at'] = now
+                    self.object['dialog_line_started'] = now
                 else:
                     nxt = self.object.get('dialog_next', PLAYING)
                     if nxt == NEGOTIATE_FADE:
@@ -948,15 +978,16 @@ class RoundUI(bge.types.KX_PythonComponent):
             blf.draw(font, value)
         gpu.state.blend_set("ALPHA")
 
-    def _draw_dialog_box(self, speaker, line, show_prompt=False):
+    def _draw_dialog_box(self, speaker, line, show_prompt=False, elapsed=None):
         font = self._ui_font()
+        shown = typewriter_text(line, elapsed) if elapsed is not None else line
         self.rectangle((138, 522, 1004, 154), (0.50, 0.62, 0.74, 0.72))
         self.rectangle((140, 524, 1000, 150), (0.03, 0.04, 0.06, 0.90))
         if speaker:
             self.text(speaker, 176, 560, 22, font, color=(0.95, 0.82, 0.45, 1.0))
-        self.text(line, 176, 610, 28, font, color=(0.95, 0.96, 0.98, 1.0))
-        if show_prompt:
-            self.text('點擊滑鼠左鍵繼續', 955, 654, 17, font, color=(0.74, 0.78, 0.84, 0.92))
+        self.text(shown, 176, 610, 28, font, color=(0.95, 0.96, 0.98, 1.0))
+        if show_prompt and shown == line:
+            self.text('left click', 1030, 654, 17, font, color=(0.74, 0.78, 0.84, 0.92))
 
     def item_texture(self, item_id):
         if item_id in self.item_textures:
@@ -1115,17 +1146,19 @@ class RoundUI(bge.types.KX_PythonComponent):
                 self.text('Hold SPACE to skip', 516, 687)
             return
         if phase == OPENING_INTRO:
+            now = bge.logic.getRealTime()
+            elapsed = now - self.object.get('dialog_line_started', now)
             stage = self.object.get('opening_stage', 'line_0')
             if stage == 'line_0':
-                self._draw_dialog_box('你', OPENING_LINES[0], show_prompt=True)
+                self._draw_dialog_box('你', OPENING_LINES[0], show_prompt=True, elapsed=elapsed)
             elif stage == 'line_1':
-                self._draw_dialog_box('你', OPENING_LINES[1], show_prompt=True)
+                self._draw_dialog_box('你', OPENING_LINES[1], show_prompt=True, elapsed=elapsed)
             elif stage in ('look_away', 'snap_back'):
-                self._draw_dialog_box('你', OPENING_LINES[2], show_prompt=False)
+                self._draw_dialog_box('你', OPENING_LINES[2], show_prompt=False, elapsed=elapsed)
             elif stage == 'line_3':
-                self._draw_dialog_box('你', OPENING_LINES[3], show_prompt=True)
+                self._draw_dialog_box('你', OPENING_LINES[3], show_prompt=True, elapsed=elapsed)
             else:
-                self._draw_dialog_box('你', OPENING_LINES[4], show_prompt=True)
+                self._draw_dialog_box('你', OPENING_LINES[4], show_prompt=True, elapsed=elapsed)
             return
         if phase == PLAYING:
             escape_runtime.draw_hud(self)
@@ -1136,15 +1169,17 @@ class RoundUI(bge.types.KX_PythonComponent):
         if phase == NEGOTIATE_FADE:
             return
         if phase == DIALOG:
+            now = bge.logic.getRealTime()
+            elapsed = now - self.object.get('dialog_line_started', now)
             lines = self.object.get('dialog_lines', [])
             idx = self.object.get('dialog_index', 0)
             line = lines[idx] if 0 <= idx < len(lines) else ''
-            self._draw_dialog_box(self.object.get('dialog_speaker', ''), line, show_prompt=True)
+            self._draw_dialog_box(self.object.get('dialog_speaker', ''), line, show_prompt=True, elapsed=elapsed)
             return
         if phase == EXAM_WRONG:
             elapsed = bge.logic.getRealTime() - self.object.get('exam_wrong_started', bge.logic.getRealTime())
             if elapsed <= EXAM_WRONG_TEXT_DURATION:
-                self._draw_dialog_box('你', '（答案好像...不是這個）', show_prompt=False)
+                self._draw_dialog_box('你', '（答案好像...不是這個）', show_prompt=False, elapsed=elapsed)
             return
         if phase == EXAM_PAPER:
             font = self._ui_font()
@@ -1197,7 +1232,7 @@ class RoundUI(bge.types.KX_PythonComponent):
                     vol_text = '靜音' if self.audio.muted else f'{int(round(self.audio.master_volume * 100))}%'
                     self.text(f'音量設定：{vol_text}', x + 35, y + 36, 25, font)
                 elif action == 'ghost_speed_menu':
-                    self.text(f'鬼速設定：{self.ghost_speed:.1f} m/s', x + 35, y + 36, 25, font)
+                    self.text(f'會長速度：{self.ghost_speed:.1f} m/s', x + 35, y + 36, 25, font)
                 else:
                     self.text('攝影機模式開始' if action == 'camera' else '純準心模式開始', x + 35, y + 40, 28, font)
             else:
@@ -1256,7 +1291,7 @@ class RoundUI(bge.types.KX_PythonComponent):
         px, py, pw, ph = GHOST_SPEED_PANEL_RECT
         self.rectangle((px - 2, py - 2, pw + 4, ph + 4), (0.67, 0.29, 0.19, 0.75))
         self.rectangle(GHOST_SPEED_PANEL_RECT, (0.05, 0.07, 0.09, 0.94))
-        self.text('鬼移動速度', px + 26, py + 38, 26, font)
+        self.text('會長移動速度', px + 26, py + 38, 26, font)
         self.text(f'目前速度：{self.ghost_speed:.1f} m/s（走路 2.5 / 跑步 5.0）', px + 26, py + 70, 18, font)
 
         sx, sy, sw, sh = GHOST_SPEED_SLIDER_RECT

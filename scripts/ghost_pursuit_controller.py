@@ -38,7 +38,7 @@ CAPTURE_DURATION_SEC = 1.6       # 捕獲後面向鬼停頓秒數
 ENABLE_RESTART_ON_CAPTURE = False  # 先關閉被鬼抓到後自動重新開始遊戲 (由玩家按 Esc 或後續 UI 接手)
 CAPTURE_TURN_LERP = 0.22         # 捕獲時鏡頭轉向鬼的速度插值係數
 CAPTURE_ZOOM_LENS = 23.5         # 捕獲時鏡頭微幅拉近焦距 (原為 16.5)，營造壓迫感但不放強烈 Jump Scare
-WAYPOINT_REACH_XY = 0.52         # 一般平面尋路路徑點到達半徑 (公尺)
+WAYPOINT_REACH_XY = 0.35         # 一般平面尋路路徑點到達半徑 (公尺，避免門框提早斜切撞門柱)
 STAIR_NODE_REACH_XY = 0.35       # 樓梯中心線節點到達半徑 (公尺)
 B1_CAR_CLEARANCE = 0.56          # 地下室廢車導航路徑點安全外推距離 (公尺)
 WALK_ACTION_NAME = "Ghost_Walk"  # 鬼的 32 幀無縫循環走路動畫名稱
@@ -69,15 +69,17 @@ B1_CAR_AABBS = (
 
 # 一樓開放區域內會阻擋鬼的獨立實體障礙盒 (min_x, max_x, min_y, max_y, is_stairwell)
 F1_OBSTACLE_AABBS = (
-    (34.55, 39.48, -27.09, -22.25, True),   # 一樓樓梯間實體圍牆區塊 (進入樓梯時豁免)
+    (34.55, 39.48, -27.09, -22.00, True),   # 一樓樓梯間實體圍牆區塊 (對齊 DarkWall__31_ 北縁 -22.00，進入樓梯時豁免)
     (34.93, 36.49, -35.17, -29.45, False),  # 中庭西北側水泥花台/長椅 (Cube.001 + Cube__1_)
     (34.93, 36.49, -42.90, -36.90, False),  # 中庭西南側水泥花台/長椅 (Cube__2_ + Cube__3_)
     (51.05, 52.62, -35.17, -29.45, False),  # 中庭東北側水泥花台/長椅 (Cube__4_ + Cube__6_)
     (51.09, 52.62, -42.90, -36.90, False),  # 中庭東南側水泥花台/長椅 (Cube__5_ + Cube__7_)
-    (47.67, 48.92, -22.33, -17.66, False),  # 一樓北側大廳中央展示牆與北柱
+    (47.67, 48.92, -22.50, -17.66, False),  # 一樓北側大廳中央展示牆與北柱 (對齊 BrickLightWall__1_ 南緣 -22.463)
     (47.97, 48.66, -26.04, -25.53, False),  # 一樓北側大廳南柱
+    (52.12, 60.72, -14.70, -11.95, False),  # 一樓東北側鈔票樓梯圍牆與欄杆 (東緣 60.72，入口位於東側 X~62.0)
+    (31.50, 31.90, -22.00, -20.82, False),  # 一樓西側走廊門框南側門柱 (北緣 -20.82，外推 0.48m 精準置中於門洞 Y=-20.34)
 )
-F1_OBSTACLE_CLEARANCE = 0.56         # 一樓獨立障礙盒繞行安全外推距離 (公尺)
+F1_OBSTACLE_CLEARANCE = 0.48         # 一樓獨立障礙盒繞行安全外推距離 (公尺，> 鬼半徑 0.36m)
 
 # 預先計算空心圓準心的圓錐取樣偏移 (內圈 8 點 + 外圈 8 點，共 16 條輔助射線 + 1 條中心射線)
 _CONE_SAMPLE_OFFSETS = []
@@ -92,8 +94,8 @@ _CONE_SAMPLE_OFFSETS = tuple(_CONE_SAMPLE_OFFSETS)
 
 # 一樓大廳 (Z≈3.26) ↔ 四段折返樓梯 ↔ 地下一樓停車場 (Z≈-2.63) 的無障礙中心線節點
 STAIR_NODES_1F_TO_B1 = (
-    (36.00, -21.55, 3.26),   # 0: 1F 樓梯口外側 (1F 走廊連通點)
-    (36.00, -22.85, 3.15),   # 1: 第一段樓梯上段 (往南下樓)
+    (36.25, -21.20, 3.26),   # 0: 1F 樓梯口外側 (對齊開口中心 [35.33, 37.22]，位於外推牆面 -21.44 北側)
+    (36.20, -22.85, 3.15),   # 1: 第一段樓梯上段 (置於開口中心往南下樓)
     (36.00, -26.05, 1.80),   # 2: 一樓半折返平台西側 (第一段樓梯底)
     (37.55, -26.05, 1.80),   # 3: 一樓半折返平台東側 (第二段樓梯頂)
     (40.25, -26.05, 0.32),   # 4: 中層迴廊東南角 (第二段樓梯底)
@@ -621,9 +623,9 @@ def _is_in_stairwell_volume(pos_x, pos_y, foot_z):
     # 主 1F<->B1 樓梯間範圍 (嚴格限制在 X=34..41.5, Y=-27.5..-20.5，避免一樓東北角死路樓梯誤判)
     if 34.0 <= pos_x <= 41.5 and -27.5 <= pos_y <= -20.5 and -1.65 < foot_z < 3.05:
         return True
-    # 僅在真正踏進一樓樓梯口內側 (X=35.0..37.2, Y=-25.5..-22.5) 且腳底已低於一樓平面 (< 3.22m) 才算進入樓梯，
-    # 避免在一樓南側外牆 DarkWall__37_ (Y=-27.09) 外面走路時誤判為樓梯內而撞牆！
-    if 35.00 <= pos_x <= 37.20 and -25.50 <= pos_y <= -22.50 and foot_z < 3.22:
+    # 踏進一樓第一段樓梯咽喉區 (X=35.0..37.25, Y=-25.5..-22.05) 且仍在 1F 上半層 (foot_z >= 2.50) 一律視為樓梯內，
+    # 避免鬼或玩家在踏板頂緣 (foot_z=3.26) 被誤判已離開樓梯而提前切回 NavMesh／觸鬚滑牆打轉！
+    if 35.00 <= pos_x <= 37.25 and -25.50 <= pos_y <= -22.05 and foot_z >= 2.50:
         return True
     # 地下一樓樓梯出口底部 (嚴格位於南牆 Y=-27.14 與西牆 X=34.62 內側)
     if 34.90 <= pos_x <= 40.30 and -26.85 <= pos_y <= -24.50 and foot_z <= -1.65:
@@ -638,6 +640,11 @@ def _is_on_1f_region(pos_x, pos_y, foot_z):
     if 53.5 <= pos_x <= 63.0 and -15.5 <= pos_y <= -11.5 and foot_z >= 0.0:
         return True
     return False
+
+
+def _is_in_cash_stairwell_volume(pos_x, pos_y, foot_z):
+    """判斷位置是否位於東北側鈔票樓梯井道內（入口位於東側 X~61.9）。"""
+    return 53.60 <= pos_x <= 61.30 and -14.65 <= pos_y <= -12.00 and 0.0 <= foot_z < 3.15
 
 
 def _segment_intersects_aabb_2d(ax, ay, bx, by, x0, x1, y0, y1):
@@ -673,7 +680,7 @@ def _segment_intersects_aabb_2d(ax, ay, bx, by, x0, x1, y0, y1):
 
 
 def _pad_point_outside_boxes(wx, wy, boxes, m):
-    """將緊貼障礙盒邊緣的路徑點外推至少 m 公尺，避免鬼模型轉彎時擦撞邊角。"""
+    """將緊貼障礙盒邊緣的路徑點沿最近單軸外推至少 m 公尺，避免雙軸吸附轉角導致回頭打轉。"""
     for box in boxes:
         x0, x1, y0, y1 = box[0], box[1], box[2], box[3]
         if (x0 - m) < wx < (x1 + m) and (y0 - m) < wy < (y1 + m):
@@ -681,24 +688,15 @@ def _pad_point_outside_boxes(wx, wy, boxes, m):
             dx_right = abs((x1 + m) - wx)
             dy_south = abs(wy - (y0 - m))
             dy_north = abs((y1 + m) - wy)
-            if wx < x0 + 0.25:
-                wx = min(wx, x0 - m)
-            elif wx > x1 - 0.25:
-                wx = max(wx, x1 + m)
-            if wy < y0 + 0.25:
-                wy = min(wy, y0 - m)
-            elif wy > y1 - 0.25:
-                wy = max(wy, y1 + m)
-            if (x0 - m) < wx < (x1 + m) and (y0 - m) < wy < (y1 + m):
-                min_push = min(dx_left, dx_right, dy_south, dy_north)
-                if min_push == dy_south:
-                    wy = y0 - m
-                elif min_push == dy_north:
-                    wy = y1 + m
-                elif min_push == dx_left:
-                    wx = x0 - m
-                else:
-                    wx = x1 + m
+            min_push = min(dx_left, dx_right, dy_south, dy_north)
+            if min_push == dy_south:
+                wy = y0 - m
+            elif min_push == dy_north:
+                wy = y1 + m
+            elif min_push == dx_left:
+                wx = x0 - m
+            else:
+                wx = x1 + m
     return wx, wy
 
 
@@ -754,7 +752,8 @@ def _detour_segment_around_obstacles(gx, gy, tx, ty, wz, allow_stair_entrance=Fa
         (x1 + m_pad, y1 + m_pad),  # 2: NE
         (x0 - m_pad, y1 + m_pad),  # 3: NW
     )
-    core_m = 0.08
+    # core_m 需接近鬼的碰撞半徑 (0.36m) 但小於 m_hit (0.34m) / m_pad (0.48m)，避免 Dijkstra 提早切過牆角擦撞
+    core_m = 0.28
 
     def _clear(ax, ay, bx, by):
         return not _segment_intersects_aabb_2d(
@@ -813,10 +812,29 @@ def _detour_segment_around_obstacles(gx, gy, tx, ty, wz, allow_stair_entrance=Fa
             path.append(cur)
             cur = prev_arr[cur]
         path.reverse()  # [first_corner, ..., 5]
-        # 選第一個距離鬼 > 0.25m 的路徑點，確保單調往前推進絕不回頭
-        for node_id in path:
+        def _clear_hit(ax, ay, bx, by):
+            return not _segment_intersects_aabb_2d(
+                ax, ay, bx, by, x0 - m_hit, x1 + m_hit, y0 - m_hit, y1 + m_hit
+            )
+
+        for idx_in_path, node_id in enumerate(path):
             nx, ny = nodes[node_id]
-            if math.hypot(nx - gx, ny - gy) > 0.25:
+            if idx_in_path + 1 < len(path):
+                nxt_x, nxt_y = nodes[path[idx_in_path + 1]]
+                if _clear_hit(gx, gy, nxt_x, nxt_y):
+                    continue
+                # 一旦沿 (corner -> next) 方向越過轉角且確實位在出向車道內 (perp <= 0.28) 才單調前進，
+                # 避免鬼還在牆角另一側時就提早切過實體牆角
+                seg_dx, seg_dy = nxt_x - nx, nxt_y - ny
+                seg_len = math.hypot(seg_dx, seg_dy)
+                if seg_len > 1e-4 and math.hypot(gx - nx, gy - ny) < 0.90:
+                    ux, uy = seg_dx / seg_len, seg_dy / seg_len
+                    rx, ry = gx - nx, gy - ny
+                    proj = rx * ux + ry * uy
+                    perp = abs(-rx * uy + ry * ux)
+                    if proj >= -0.05 and perp <= 0.28:
+                        continue
+            if math.hypot(nx - gx, ny - gy) > 0.12:
                 return nx, ny
     return tx, ty
 
@@ -844,24 +862,58 @@ def _select_next_navmesh_waypoint(g_pos, g_foot_z, goal_world, navmesh, allow_st
 
     chosen = Vector(goal_world)
     if waypoints and len(waypoints) > 0:
+        padded = [
+            (_pad_waypoint_away_from_obstacles(wp.x, wp.y, wp.z, allow_stair_entrance), wp.z)
+            for wp in waypoints
+        ]
+        # 跳過 Detour 起點 waypoints[0]（外推後可能距離鬼 > WAYPOINT_REACH_XY 而導致回拉打轉）
+        start_idx = 1 if len(padded) > 1 else 0
         chosen = None
-        for wp in waypoints:
-            wx, wy = _pad_waypoint_away_from_obstacles(wp.x, wp.y, wp.z, allow_stair_entrance)
+        for i in range(start_idx, len(padded)):
+            (wx, wy), wz = padded[i]
             dist_xy = math.hypot(wx - g_pos.x, wy - g_pos.y)
-            if dist_xy > WAYPOINT_REACH_XY:
-                chosen = Vector((wx, wy, wp.z))
-                break
+            if dist_xy <= WAYPOINT_REACH_XY:
+                continue
+            # 單調前進檢查：若已沿 (wp_i -> wp_{i+1}) 方向越過 wp_i，絕不回頭選取身後的轉角點
+            if i + 1 < len(padded) and dist_xy < 1.25:
+                (nx, ny), _ = padded[i + 1]
+                sdx, sdy = nx - wx, ny - wy
+                slen = math.hypot(sdx, sdy)
+                if slen > 1e-4:
+                    ux, uy = sdx / slen, sdy / slen
+                    rx, ry = g_pos.x - wx, g_pos.y - wy
+                    proj = rx * ux + ry * uy
+                    perp = abs(-rx * uy + ry * ux)
+                    if proj >= -0.05 and perp <= 0.45:
+                        continue
+            chosen = Vector((wx, wy, wz))
+            break
         if chosen is None:
-            last = waypoints[-1]
-            lx, ly = _pad_waypoint_away_from_obstacles(last.x, last.y, last.z, allow_stair_entrance)
-            chosen = Vector((lx, ly, last.z))
+            (lx, ly), lz = padded[-1]
+            chosen = Vector((lx, ly, lz))
 
     dx_t, dy_t = _detour_segment_around_obstacles(
         g_pos.x, g_pos.y, chosen.x, chosen.y, g_foot_z, allow_stair_entrance
     )
     if ghost is not None:
-        ghost["_nav_wp_cache"] = (4, goal_world[0], goal_world[1], allow_stair_entrance, dx_t, dy_t, chosen.z)
+        ghost["_nav_wp_cache"] = (2, goal_world[0], goal_world[1], allow_stair_entrance, dx_t, dy_t, chosen.z)
     return Vector((dx_t, dy_t, chosen.z))
+
+
+def _has_passed_stair_node(g_pos, cur_node, next_node, max_dist=0.90, max_perp=0.75):
+    """判斷鬼是否已沿 cur_node -> next_node 方向越過 cur_node，避免為了貼合精確半徑而回頭打轉。"""
+    dx_seg = next_node[0] - cur_node[0]
+    dy_seg = next_node[1] - cur_node[1]
+    seg_len = math.hypot(dx_seg, dy_seg)
+    if seg_len < 1e-4:
+        return False
+    ux, uy = dx_seg / seg_len, dy_seg / seg_len
+    rx, ry = g_pos.x - cur_node[0], g_pos.y - cur_node[1]
+    if math.hypot(rx, ry) > max_dist:
+        return False
+    proj = rx * ux + ry * uy
+    perp = abs(-rx * uy + ry * ux)
+    return proj >= 0.0 and perp <= max_perp
 
 
 def compute_pursuit_target(ghost, player, navmesh):
@@ -879,35 +931,6 @@ def compute_pursuit_target(ghost, player, navmesh):
     p_in_stair = _is_in_stairwell_volume(p_pos.x, p_pos.y, p_foot_z)
     stair_idx = ghost.get("_stair_idx", None)
 
-    # 若雙方都明確在一樓平地（含東北側死路樓梯）且已走出主樓梯，立即解除樓梯導引狀態
-    if not g_in_stair and not p_in_stair and _is_on_1f_region(g_pos.x, g_pos.y, g_foot_z) and _is_on_1f_region(p_pos.x, p_pos.y, p_foot_z):
-        if stair_idx is None or stair_idx == 0:
-            ghost["_stair_idx"] = None
-            return _select_next_navmesh_waypoint(g_pos, g_foot_z, (p_pos.x, p_pos.y, p_foot_z), navmesh, ghost=ghost), False
-
-    if not g_in_stair and not p_in_stair and g_foot_z <= -1.65 and p_foot_z <= -1.65:
-        if stair_idx is None or stair_idx == len(STAIR_NODES_1F_TO_B1) - 1:
-            ghost["_stair_idx"] = None
-            return _select_next_navmesh_waypoint(g_pos, g_foot_z, (p_pos.x, p_pos.y, p_foot_z), navmesh, ghost=ghost), False
-
-    if stair_idx is None and not g_in_stair and g_foot_z >= 2.95:
-        n0 = STAIR_NODES_1F_TO_B1[0]
-        if math.hypot(g_pos.x - n0[0], g_pos.y - n0[1]) > 0.55:
-            return _select_next_navmesh_waypoint(g_pos, g_foot_z, n0, navmesh, allow_stair_entrance=True, ghost=ghost), False
-        stair_idx = 0
-        ghost["_stair_idx"] = 0
-
-    if stair_idx is None and not g_in_stair and g_foot_z <= -1.65:
-        n_last = STAIR_NODES_1F_TO_B1[-1]
-        if math.hypot(g_pos.x - n_last[0], g_pos.y - n_last[1]) > 0.65:
-            return _select_next_navmesh_waypoint(g_pos, g_foot_z, n_last, navmesh, ghost=ghost), False
-        stair_idx = len(STAIR_NODES_1F_TO_B1) - 1
-        ghost["_stair_idx"] = stair_idx
-
-    if stair_idx is None:
-        stair_idx = _closest_stair_node_index(g_pos.x, g_pos.y, g_foot_z)
-        ghost["_stair_idx"] = stair_idx
-
     if p_in_stair:
         goal_idx = _closest_stair_node_index(p_pos.x, p_pos.y, p_foot_z)
     elif p_foot_z < 1.0:
@@ -915,10 +938,75 @@ def compute_pursuit_target(ghost, player, navmesh):
     else:
         goal_idx = 0
 
+    # 若雙方都明確在一樓平地（含東北側死路樓梯）且鬼已完全離開主樓梯咽喉區 (y >= -21.45)，才解除樓梯導引狀態
+    if not g_in_stair and not p_in_stair and _is_on_1f_region(g_pos.x, g_pos.y, g_foot_z) and _is_on_1f_region(p_pos.x, p_pos.y, p_foot_z):
+        if stair_idx is None or (stair_idx == 0 and g_pos.y >= -21.45):
+            if stair_idx is not None:
+                ghost["_nav_wp_cache"] = None
+            ghost["_stair_idx"] = None
+            g_in_cash = _is_in_cash_stairwell_volume(g_pos.x, g_pos.y, g_foot_z)
+            p_in_cash = _is_in_cash_stairwell_volume(p_pos.x, p_pos.y, p_foot_z)
+            cash_mouth = (62.00, -13.30, 3.26)
+            if g_in_cash and p_in_cash:
+                ghost["_cash_stair_entered"] = True
+                return Vector((p_pos.x, p_pos.y, p_foot_z)), True
+            if p_in_cash and not g_in_cash:
+                if not ghost.get("_cash_stair_entered", False):
+                    if math.hypot(g_pos.x - cash_mouth[0], g_pos.y - cash_mouth[1]) > 0.65:
+                        return _select_next_navmesh_waypoint(g_pos, g_foot_z, cash_mouth, navmesh, ghost=ghost), False
+                    ghost["_cash_stair_entered"] = True
+                    ghost["_nav_wp_cache"] = None
+                return Vector((p_pos.x, p_pos.y, p_foot_z)), True
+            ghost["_cash_stair_entered"] = False
+            if g_in_cash and not p_in_cash:
+                return Vector(cash_mouth), True
+            return _select_next_navmesh_waypoint(g_pos, g_foot_z, (p_pos.x, p_pos.y, p_foot_z), navmesh, ghost=ghost), False
+
+    if not g_in_stair and not p_in_stair and g_foot_z <= -1.65 and p_foot_z <= -1.65:
+        if stair_idx is None or (stair_idx == len(STAIR_NODES_1F_TO_B1) - 1 and g_pos.x <= 34.50):
+            if stair_idx is not None:
+                ghost["_nav_wp_cache"] = None
+            ghost["_stair_idx"] = None
+            return _select_next_navmesh_waypoint(g_pos, g_foot_z, (p_pos.x, p_pos.y, p_foot_z), navmesh, ghost=ghost), False
+
+    if stair_idx is None and not g_in_stair and g_foot_z >= 2.95:
+        n0 = STAIR_NODES_1F_TO_B1[0]
+        if math.hypot(g_pos.x - n0[0], g_pos.y - n0[1]) > 0.65:
+            return _select_next_navmesh_waypoint(g_pos, g_foot_z, n0, navmesh, allow_stair_entrance=False, ghost=ghost), False
+        ghost["_nav_wp_cache"] = None
+        stair_idx = 1 if goal_idx > 0 else 0
+        ghost["_stair_idx"] = stair_idx
+
+    if stair_idx is None and not g_in_stair and g_foot_z <= -1.65:
+        n_last = STAIR_NODES_1F_TO_B1[-1]
+        if math.hypot(g_pos.x - n_last[0], g_pos.y - n_last[1]) > 0.75:
+            return _select_next_navmesh_waypoint(g_pos, g_foot_z, n_last, navmesh, ghost=ghost), False
+        ghost["_nav_wp_cache"] = None
+        stair_idx = len(STAIR_NODES_1F_TO_B1) - 2 if goal_idx < len(STAIR_NODES_1F_TO_B1) - 1 else len(STAIR_NODES_1F_TO_B1) - 1
+        ghost["_stair_idx"] = stair_idx
+
+    if stair_idx is None:
+        stair_idx = _closest_stair_node_index(g_pos.x, g_pos.y, g_foot_z)
+        # 若剛在樓梯段內初始化且朝向 goal_idx 的下一個節點已越過最近節點，直接選下一個避免回頭 180° 打轉
+        if stair_idx < goal_idx:
+            nxt_idx = stair_idx + 1
+            if _has_passed_stair_node(g_pos, STAIR_NODES_1F_TO_B1[stair_idx], STAIR_NODES_1F_TO_B1[nxt_idx], max_dist=3.6, max_perp=1.2):
+                stair_idx = nxt_idx
+        elif stair_idx > goal_idx:
+            nxt_idx = stair_idx - 1
+            if _has_passed_stair_node(g_pos, STAIR_NODES_1F_TO_B1[stair_idx], STAIR_NODES_1F_TO_B1[nxt_idx], max_dist=3.6, max_perp=1.2):
+                stair_idx = nxt_idx
+        ghost["_stair_idx"] = stair_idx
+
     cur_node = STAIR_NODES_1F_TO_B1[stair_idx]
     dist_to_node = math.hypot(g_pos.x - cur_node[0], g_pos.y - cur_node[1])
+    passed_node = False
+    if stair_idx < goal_idx:
+        passed_node = _has_passed_stair_node(g_pos, cur_node, STAIR_NODES_1F_TO_B1[stair_idx + 1])
+    elif stair_idx > goal_idx:
+        passed_node = _has_passed_stair_node(g_pos, cur_node, STAIR_NODES_1F_TO_B1[stair_idx - 1])
 
-    if dist_to_node <= STAIR_NODE_REACH_XY:
+    if dist_to_node <= STAIR_NODE_REACH_XY or passed_node:
         if stair_idx < goal_idx:
             stair_idx += 1
             ghost["_stair_idx"] = stair_idx
@@ -926,9 +1014,17 @@ def compute_pursuit_target(ghost, player, navmesh):
             stair_idx -= 1
             ghost["_stair_idx"] = stair_idx
         else:
-            if not p_in_stair and (stair_idx == 0 or stair_idx == len(STAIR_NODES_1F_TO_B1) - 1):
+            if not p_in_stair and (
+                (stair_idx == 0 and g_pos.y >= -21.45)
+                or (stair_idx == len(STAIR_NODES_1F_TO_B1) - 1 and g_pos.x <= 34.50)
+            ):
                 ghost["_stair_idx"] = None
-                return _select_next_navmesh_waypoint(g_pos, g_foot_z, (p_pos.x, p_pos.y, p_foot_z), navmesh), False
+                ghost["_nav_wp_cache"] = None
+                return _select_next_navmesh_waypoint(g_pos, g_foot_z, (p_pos.x, p_pos.y, p_foot_z), navmesh, ghost=ghost), False
+            if not p_in_stair and stair_idx == 0:
+                return Vector(STAIR_NODES_1F_TO_B1[0]), True
+            if not p_in_stair and stair_idx == len(STAIR_NODES_1F_TO_B1) - 1:
+                return Vector(STAIR_NODES_1F_TO_B1[-1]), True
             return Vector((p_pos.x, p_pos.y, p_foot_z)), True
 
     target_node = STAIR_NODES_1F_TO_B1[stair_idx]
@@ -979,6 +1075,11 @@ def _steer_with_wall_gliding(ghost, player, dir_x, dir_y, g_foot_z):
 
     center_blocked = False
     center_nrm = None
+    center_hit_d = 1e9
+    left_nrm = None
+    left_min_d = 1e9
+    right_nrm = None
+    right_min_d = 1e9
     push_x, push_y = 0.0, 0.0
 
     for ang_off, max_d, weight in feelers:
@@ -1005,12 +1106,35 @@ def _steer_with_wall_gliding(ghost, player, dir_x, dir_y, g_foot_z):
         push_x += nx * closeness * weight * 0.65
         push_y += ny * closeness * weight * 0.65
 
+        if ang_off > 0.0 and hit_d < left_min_d:
+            left_min_d = hit_d
+            left_nrm = (nx, ny)
+        elif ang_off < 0.0 and hit_d < right_min_d:
+            right_min_d = hit_d
+            right_nrm = (nx, ny)
+
         if ang_off == 0.0 and hit_d < 0.54:
             center_blocked = True
             center_nrm = (nx, ny)
+            center_hit_d = hit_d
+
+    # 偵測狹窄門框（左右兩側觸鬚同時擊中對向牆面）：避免把門框兩側誤判為正面撞牆而 90° 彈回
+    narrow_doorway = (
+        left_nrm is not None
+        and right_nrm is not None
+        and (left_nrm[0] * right_nrm[0] + left_nrm[1] * right_nrm[1]) < -0.5
+    )
+    if narrow_doorway and center_hit_d >= 0.42:
+        center_blocked = False
 
     out_x += push_x
     out_y += push_y
+    if narrow_doorway:
+        # 狹窄門框內保留朝目標前行的分量，同時保留左右兩側對向推力以自動置中通過門框
+        fwd_proj = out_x * dir_x + out_y * dir_y
+        if fwd_proj < 0.45:
+            out_x += (0.45 - fwd_proj) * dir_x
+            out_y += (0.45 - fwd_proj) * dir_y
     out_len = math.hypot(out_x, out_y)
 
     # 若正面垂直撞牆導致投影後幾乎歸零，探測左右兩側切線哪邊較空曠並主動轉向繞開
@@ -1018,19 +1142,24 @@ def _steer_with_wall_gliding(ghost, player, dir_x, dir_y, g_foot_z):
         nx, ny = center_nrm
         t1 = (-ny, nx)
         t2 = (ny, -nx)
+        prev_slide = ghost.get("_wall_slide_dir")
         best_t = t1
         best_score = -1e9
         for tx, ty in (t1, t2):
             obj, pt, _ = _cast_ghost_feeler(ghost, player, origin, Vector((tx, ty, 0.0)), 2.2)
             clear_d = math.hypot(pt.x - origin.x, pt.y - origin.y) if (obj is not None and pt is not None) else 2.2
             align = tx * dir_x + ty * dir_y
-            score = clear_d + 0.6 * align
+            hyst = 0.35 if (prev_slide is not None and (tx * prev_slide[0] + ty * prev_slide[1]) > 0.5) else 0.0
+            score = clear_d + 0.6 * align + hyst
             if score > best_score:
                 best_score = score
                 best_t = (tx, ty)
+        ghost["_wall_slide_dir"] = best_t
         out_x = best_t[0] + nx * 0.25
         out_y = best_t[1] + ny * 0.25
         out_len = math.hypot(out_x, out_y)
+    elif not center_blocked:
+        ghost["_wall_slide_dir"] = None
 
     if out_len > 1e-4:
         return out_x / out_len, out_y / out_len
@@ -1148,7 +1277,8 @@ def move_ghost_along_navmesh(ghost, player, navmesh, cont, steering, dt):
         # 非樓梯斜坡平地移動時啟用貼牆觸鬚滑行 + 全域卡死自動脫困
         if not in_stair_mode:
             dir_x, dir_y = _check_stuck_and_get_escape_dir(ghost, player, dir_x, dir_y, g_foot_z, dt)
-            dir_x, dir_y = _steer_with_wall_gliding(ghost, player, dir_x, dir_y, g_foot_z)
+            if ghost.get("_escape_timer", 0.0) <= 0.0:
+                dir_x, dir_y = _steer_with_wall_gliding(ghost, player, dir_x, dir_y, g_foot_z)
         else:
             ghost["_stuck_timer"] = 0.0
             ghost["_stuck_anchor"] = None
@@ -1372,16 +1502,40 @@ def _aim_camera_at_ghost(camera, ghost, dt, rate=6.5):
         camera.worldOrientation = cur_quat.slerp(target_quat, alpha).to_matrix()
 
 
-def _aim_camera_opening_away(camera, ghost, dt, yaw_rad, rate=12.0):
-    target_pos = _get_ghost_head_world_pos(ghost)
-    look_vec = target_pos - camera.worldPosition
-    flat_vec = Vector((look_vec.x, look_vec.y, 0.0))
-    if flat_vec.length > 1e-4:
-        away_vec = Euler((0.0, 0.0, yaw_rad)).to_matrix() @ flat_vec
-        target_quat = away_vec.to_track_quat('-Z', 'Y')
-        cur_quat = camera.worldOrientation.to_quaternion()
-        alpha = 1.0 - math.exp(-rate * dt)
-        camera.worldOrientation = cur_quat.slerp(target_quat, alpha).to_matrix()
+def _opening_edge_yaw_rad(camera, edge_ratio, fallback_rad):
+    """Compute yaw angle placing the Chairman near the left viewport edge for the active aspect ratio."""
+    try:
+        proj = camera.projection_matrix
+        p00 = abs(float(proj[0][0]))
+        if p00 > 1e-4:
+            return -math.atan(edge_ratio / p00)
+    except Exception:
+        pass
+    return fallback_rad
+
+
+def _aim_camera_opening_away_eased(camera, ghost, stage_started, turn_dur, edge_ratio, fallback_yaw):
+    """Turn slowly away with cubic ease-out, then hold steadily with the Chairman near the edge."""
+    if ghost.get('_opening_away_started') != stage_started:
+        target_pos = _get_ghost_head_world_pos(ghost)
+        look_vec = target_pos - camera.worldPosition
+        flat_vec = Vector((look_vec.x, look_vec.y, 0.0))
+        if flat_vec.length > 1e-4:
+            yaw_rad = _opening_edge_yaw_rad(camera, edge_ratio, fallback_yaw)
+            away_vec = Euler((0.0, 0.0, yaw_rad)).to_matrix() @ flat_vec
+            target_quat = away_vec.to_track_quat('-Z', 'Y')
+        else:
+            target_quat = camera.worldOrientation.to_quaternion().copy()
+        ghost['_opening_away_started'] = stage_started
+        ghost['_opening_away_start_quat'] = camera.worldOrientation.to_quaternion().copy()
+        ghost['_opening_away_target_quat'] = target_quat
+    elapsed = max(0.0, bge.logic.getRealTime() - stage_started)
+    u = min(1.0, elapsed / max(1e-4, turn_dur))
+    ease = 1.0 - (1.0 - u) ** 3
+    start_quat = ghost['_opening_away_start_quat']
+    target_quat = ghost['_opening_away_target_quat']
+    camera.worldOrientation = start_quat.slerp(target_quat, ease).to_matrix()
+    return elapsed
 
 
 def _face_ghost_toward_player(ghost, player, dt):
@@ -1407,14 +1561,29 @@ def update_integrated(cont, scene, ghost, player, camera, navmesh, steering):
     if phase == round_ui.OPENING_INTRO and round_view.scene == 'delta' and not round_view.ghost_dismissed:
         stage = ui_owner.get('opening_stage', 0)
         if stage == 'look_away':
-            if ghost.get('_round_physics_paused', False):
-                ghost.restorePhysics()
-                ghost['_round_physics_paused'] = False
-            ghost['state'] = 'OPENING_ADVANCE'
-            _aim_camera_opening_away(camera, ghost, dt, round_ui.OPENING_LOOK_AWAY_YAW_RAD)
-            move_ghost_along_navmesh(ghost, player, navmesh, cont, steering, dt)
-            update_ghost_walk_animation(ghost, scene, True, dt)
+            stage_started = ui_owner.get('opening_stage_started', bge.logic.getRealTime())
+            elapsed = _aim_camera_opening_away_eased(
+                camera, ghost, stage_started,
+                round_ui.OPENING_LOOK_AWAY_TURN_DURATION,
+                round_ui.OPENING_LOOK_AWAY_EDGE_RATIO,
+                round_ui.OPENING_LOOK_AWAY_YAW_RAD,
+            )
+            if elapsed >= round_ui.OPENING_GHOST_UNFREEZE_DELAY:
+                if ghost.get('_round_physics_paused', False):
+                    ghost.restorePhysics()
+                    ghost['_round_physics_paused'] = False
+                ghost['state'] = 'OPENING_ADVANCE'
+                move_ghost_along_navmesh(ghost, player, navmesh, cont, steering, dt)
+                update_ghost_walk_animation(ghost, scene, True, dt)
+            else:
+                ghost['state'] = 'OPENING_FROZEN'
+                stop_ghost_horizontal_motion(ghost, cont, steering, reset_navigation=False)
+                if not ghost.get('_round_physics_paused', False):
+                    ghost.suspendPhysics()
+                    ghost['_round_physics_paused'] = True
+                update_ghost_walk_animation(ghost, scene, False, dt)
         elif stage == 'snap_back':
+            ghost['_opening_away_started'] = None
             ghost['state'] = 'OPENING_FROZEN'
             stop_ghost_horizontal_motion(ghost, cont, steering, reset_navigation=False)
             if not ghost.get('_round_physics_paused', False):
@@ -1424,6 +1593,7 @@ def update_integrated(cont, scene, ghost, player, camera, navmesh, steering):
             _aim_camera_at_ghost(camera, ghost, dt, rate=28.0)
             _face_ghost_toward_player(ghost, player, dt)
         else:
+            ghost['_opening_away_started'] = None
             ghost['state'] = 'OPENING_FROZEN'
             stop_ghost_horizontal_motion(ghost, cont, steering, reset_navigation=False)
             if not ghost.get('_round_physics_paused', False):

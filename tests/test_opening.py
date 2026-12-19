@@ -163,13 +163,18 @@ class OpeningRound(unittest.TestCase):
         self.click_left()
         self.assertEqual(self.owner['opening_stage'], 'look_away')
         self.assertTrue(self.player.suspended)
-        # Clicking during look_away must NOT skip or advance the dialogue
-        self.clock += 0.40
+        # Clicking during slow look_away turn and 0.4s hold must NOT skip or advance the dialogue
+        self.clock += 0.80
         if on_tick:
             on_tick()
         self.click_left()
         self.assertEqual(self.owner['opening_stage'], 'look_away')
-        self.clock += 0.40
+        self.clock += 0.70
+        if on_tick:
+            on_tick()
+        self.click_left()
+        self.assertEqual(self.owner['opening_stage'], 'look_away')
+        self.clock += 0.30
         if on_tick:
             on_tick()
         self.ui.update()
@@ -485,9 +490,9 @@ class OpeningRound(unittest.TestCase):
         self.assertEqual(
             self.ui_module.OPENING_LINES,
             (
-                '！這該不會是......會長？',
-                '他似乎看起來沒有想要對我怎樣',
-                '話說......台達館怎麼變成這',
+                '這該不會是，會長？',
+                '......他似乎沒有想要對我怎麼樣',
+                '話說，台達館怎麼變成這——',
                 '剛才他是不是向我走過來了',
                 '我得快點離開這裡。不知為何，我總感覺要是被會長抓到就完了。',
             ),
@@ -497,6 +502,30 @@ class OpeningRound(unittest.TestCase):
         self.assertFalse(self.player.suspended)
         self.ui.update()
         self.assertEqual(self.owner['round_phase'], 'playing')
+
+    def test_typewriter_and_chairman_ui_wording(self):
+        from escape_flow import CASH_STATUS_HINT, EscapeRound
+        self.assertLessEqual(self.ui_module.DIALOG_TYPEWRITER_DURATION, 0.30)
+        for line in self.ui_module.OPENING_LINES:
+            self.assertNotIn('鬼', line)
+            s0 = self.ui_module.typewriter_text(line, 0.0)
+            s1 = self.ui_module.typewriter_text(line, 0.08)
+            s2 = self.ui_module.typewriter_text(line, 0.15)
+            s_done = self.ui_module.typewriter_text(line, 0.30)
+            self.assertTrue(1 <= len(s0) <= len(s1) <= len(s2) <= len(line))
+            self.assertLess(len(s0), len(line))
+            self.assertEqual(s_done, line)
+        self.assertEqual(self.ui_module.typewriter_text('', 0.1), '')
+
+        self.ui_module.enter_negotiation_dialog(self.scene)
+        self.assertEqual(self.owner['dialog_speaker'], '會長')
+        self.assertNotIn('鬼', CASH_STATUS_HINT)
+        self.assertIn('會長', CASH_STATUS_HINT)
+        game = EscapeRound()
+        game.interact('cash')
+        self.assertTrue(game.complete_negotiation())
+        self.assertNotIn('鬼', game.view().message)
+        self.assertIn('會長', game.view().message)
 
     def test_space_requires_continuous_hold_and_then_restores_controls(self):
         self.ui.activate('crosshair')
