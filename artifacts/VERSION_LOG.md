@@ -423,3 +423,35 @@
   - **檔案大小**：`101,481,621 bytes`（約 `96.8 MB`）
   - **SHA-256**：`53fb965d71ee2347adce3c055146f44c4676897a29b7d79910a5790b2bae9f92`
   - **備份保留**：v14 `artifacts/ghost-escape_開場運鏡逐字對話與會長用詞.blend`（`101,242,072 bytes`，SHA-256 `cbba0a4d8b9fa2882e49c36fb634fbe49a76e07aa964c591177f2bff9259ed21`）完整保留未動。
+
+---
+
+## v16：`ghost-escape_開場動畫雙語字幕.blend`
+- **日期**：2026-12-23
+- **基於版本**：`ghost-escape_樓梯口尋路防打轉修復.blend`（依指示保留 v15 原檔作為備份，不覆蓋）
+- **物件總數**：176
+- **變更檔案**：`game_ui/intro.py`、`game_ui/round_ui.py`、`tests/test_opening.py`
+- **變更內容**：
+  1. **開場影片（`INTRO`）補上英文輔字幕並將跳過提示移至右上角 (`game_ui/intro.py`、`game_ui/round_ui.py`)**：
+     - 保留 `assets/opening.mp4` 原本燒錄的中文字幕（不動原檔與 SHA-256 校驗），於 `intro.Movie` 新增 `self.timestamp` 即時同步播放時間軸。
+     - 依逐幀確認之 9 組時間軸於 `INTRO_SUBTITLES_EN` 新增對應英文輔字幕，透過 `intro_subtitle_at()` 與 `_draw_intro_subtitle()` 在中文字幕正下方（`y=689..716`）疊加半透明底框英文輔字幕。
+     - 將 `Hold SPACE to skip` 移至右上角（`INTRO_SKIP_RECT = (972, 18, 286, 36)`），不再遮擋下方字幕區。
+  2. **修正 UPBGE 0.50 開場影片正交投影裁切與拉伸問題 (`game_ui/intro.py`)**：
+     - 實機截圖發現 UPBGE 0.50 內建 `KX_Camera` 正交投影矩陣重複乘算視窗寬高比（於 `1574×703` 視窗上將 `16:9` 影片壓縮至 `1035px` 並裁掉上下約 23%，連帶裁切原燒錄中文字幕）。
+     - 新增 `Movie._sync_camera_projection()`，改以直接設定 `camera.projection_matrix` 精準對齊 `RoundUI.canvas()`（`1280×720`），保留無 `mathutils.Matrix` 環境下的 `ortho_scale` 相容分支。
+  3. **全對話框中英雙語排版規範（中文主、英文輔）(`game_ui/round_ui.py`)**：
+     - **3D 開場運鏡對話（`OPENING_INTRO`）**：保留 `OPENING_LINES` 原 5 句中文台詞不變，新增對應英文 `OPENING_LINES_EN`（統一用詞 `Chairman`）。
+     - **鈔票談判對話（`DIALOG` / `enter_negotiation_dialog()`）**：新增 `NEGOTIATION_LINES` 與 `NEGOTIATION_LINES_EN`（2 句），內部維持 `dialog_speaker = '會長'` 以相容既有測試。
+     - **答錯考卷安全自白（`DIALOG` / `enter_safe_wrong_dialog()`）**：新增 `SAFE_WRONG_LINES` 與 `SAFE_WRONG_LINES_EN`。
+     - **答錯考卷驚悚提示（`EXAM_WRONG`）**：新增 `EXAM_WRONG_LINE` 與 `EXAM_WRONG_LINE_EN`。
+     - **統一雙語說話者與渲染**：新增 `DIALOG_SPEAKER_BILINGUAL` 與 `bilingual_speaker()`，於 `_draw_dialog_box(..., subtitle_en='')` 內統一將說話者顯示為 `你 / You`、`會長 / Chairman`，並採中文主（`27px`）、英文輔（`17px`）上下排版與同步逐字顯示；此補充直接原地更新 `v16`（`save_version = 0`，未另建備份檔）。
+- **驗證與測試**：
+  - **單元測試**：`tests.test_opening` 5 項開場測試（含 `test_opening_bilingual_subtitles` 覆蓋 `INTRO`、`OPENING_INTRO`、`bilingual_speaker()`、談判對話、安全自白與 `EXAM_WRONG`）搭配 `tests.test_minimap`、`tests.test_audio`、`tests.test_stamina`、`tests.test_stair_navigation`、`game_ui.test_escape_flow` 共 **52/52 通過**（`0.348s`）。
+  - **UPBGE 前景實機截圖驗證**：
+    - 開場（`v16_01_intro_cue1.png`、`v16_02_intro_cue4.png`、`v16_03_opening_line0.png`、`v16_04_opening_line4.png`）：`INTRO`（`t=1.59s`、`t=11.2s`）完整 16:9 畫面無裁切，手錶與原燒錄中文字幕完整呈現於英文輔字幕底框上方且零重疊，`Hold SPACE to skip` 穩妥置中於右上角底框內；`OPENING_INTRO`（`line_0`、`line_4`）完整顯示無溢界。
+    - 其餘對話框（`v16_05_negotiate_line0.png`、`v16_06_negotiate_line1.png`、`v16_07_safe_wrong.png`、`v16_08_exam_wrong.png`）：`會長 / Chairman`、`你 / You`、中文主、英文輔與 `left click` 皆清晰落於對話框內且零溢界、零重疊。
+- **建置成品資訊（免版控 `.blend`，可由 `game_ui/build_ghost_scene.py` 重建）**：
+  - **檔案名稱**：`artifacts/ghost-escape_開場動畫雙語字幕.blend`（全對話框雙語補充為原地更新，`save_version = 0`，未產生 `.blend1` 備份）
+  - **檔案大小**：`101,247,805 bytes`（約 `96.6 MB`）
+  - **SHA-256**：`d8a3729ec85a89a509d2c19c65aaebd6b4727928e9782ec77f897cfee3c081b7`
+  - **備份保留**：v15 `artifacts/ghost-escape_樓梯口尋路防打轉修復.blend`（`101,481,621 bytes`，SHA-256 `53fb965d71ee2347adce3c055146f44c4676897a29b7d79910a5790b2bae9f92`）完整保留未動。

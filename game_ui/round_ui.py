@@ -33,6 +33,56 @@ OPENING_LINES = (
     '剛才他是不是向我走過來了',
     '我得快點離開這裡。不知為何，我總感覺要是被會長抓到就完了。',
 )
+OPENING_LINES_EN = (
+    "Wait... is that the Chairman?",
+    "...He doesn't seem to be doing anything to me.",
+    "Wait, how did Delta Building end up like th—",
+    "Did he just move closer to me?!",
+    "I need to get out of here fast. Somehow, I feel like if the Chairman catches me, it's over.",
+)
+DIALOG_SPEAKER_BILINGUAL = {
+    '你': '你 / You',
+    '會長': '會長 / Chairman',
+}
+NEGOTIATION_LINES = (
+    '原來你是來拿系學會費的。',
+    '早這樣說，我也不用費這麼大的勁。',
+)
+NEGOTIATION_LINES_EN = (
+    "Oh, so you're here with the association fee.",
+    "If you'd just said so earlier, I wouldn't have had to go through all this trouble.",
+)
+SAFE_WRONG_LINES = ('（答案好像...不是這個...還好剛剛已經把學長打發走了）',)
+SAFE_WRONG_LINES_EN = (
+    "(That doesn't seem to be the right answer... Good thing I already sent him away.)",
+)
+EXAM_WRONG_LINE = '（答案好像...不是這個）'
+EXAM_WRONG_LINE_EN = "(That doesn't seem to be the right answer...)"
+
+
+def bilingual_speaker(speaker):
+    """Return a Chinese-primary / English-secondary speaker label when known."""
+    return DIALOG_SPEAKER_BILINGUAL.get(speaker, speaker)
+INTRO_SKIP_RECT = (972, 18, 286, 36)
+INTRO_SUBTITLES_EN = (
+    (0.00, 4.53, "Me (inner voice): Already 10 PM... My laptop's still in class. Let me grab it and go."),
+    (7.67, 8.80, "Chairman: Hey, what brings you here so late?"),
+    (8.80, 10.47, "Me: Hi... I came back for my laptop."),
+    (10.47, 13.30, "Chairman: By the way, everyone paid the association fee. Why haven't you?"),
+    (14.10, 18.23, "Me (inner voice): I'm nearly broke this month... and I didn't even join those events."),
+    (20.70, 23.83, "Me: Sorry, I'm a bit short on cash lately, so I'll hold off for now."),
+    (24.57, 26.70, "Chairman: So, you're not going to pay?"),
+    (27.00, 30.13, "Me: Yeah... I'm really sorry, I just can't."),
+    (35.00, 38.13, "Chairman: Everyone else paid... WHY DIDN'T YOU?!"),
+)
+
+
+def intro_subtitle_at(timestamp):
+    """Return the English auxiliary subtitle active at `timestamp` seconds, or ''."""
+    for start, end, text in INTRO_SUBTITLES_EN:
+        if start <= timestamp < end:
+            return text
+    return ''
 
 
 def typewriter_text(line, elapsed, duration=DIALOG_TYPEWRITER_DURATION):
@@ -244,7 +294,8 @@ def enter_negotiation_dialog(scene):
     owner = scene.objects[UI_NAME]
     owner[PHASE] = DIALOG
     owner['dialog_speaker'] = '會長'
-    owner['dialog_lines'] = ['原來你是來拿系學會費的。', '早這樣說，我也不用費這麼大的勁。']
+    owner['dialog_lines'] = list(NEGOTIATION_LINES)
+    owner['dialog_lines_en'] = list(NEGOTIATION_LINES_EN)
     owner['dialog_index'] = 0
     owner['dialog_next'] = NEGOTIATE_FADE
     owner['dialog_opened_at'] = now
@@ -257,7 +308,8 @@ def enter_safe_wrong_dialog(scene):
     owner = scene.objects[UI_NAME]
     owner[PHASE] = DIALOG
     owner['dialog_speaker'] = '你'
-    owner['dialog_lines'] = ['（答案好像...不是這個...還好剛剛已經把學長打發走了）']
+    owner['dialog_lines'] = list(SAFE_WRONG_LINES)
+    owner['dialog_lines_en'] = list(SAFE_WRONG_LINES_EN)
     owner['dialog_index'] = 0
     owner['dialog_next'] = PLAYING
     owner['dialog_opened_at'] = now
@@ -978,16 +1030,46 @@ class RoundUI(bge.types.KX_PythonComponent):
             blf.draw(font, value)
         gpu.state.blend_set("ALPHA")
 
-    def _draw_dialog_box(self, speaker, line, show_prompt=False, elapsed=None):
+    def _draw_dialog_box(self, speaker, line, show_prompt=False, elapsed=None, subtitle_en=''):
+        speaker = bilingual_speaker(speaker)
         font = self._ui_font()
         shown = typewriter_text(line, elapsed) if elapsed is not None else line
         self.rectangle((138, 522, 1004, 154), (0.50, 0.62, 0.74, 0.72))
         self.rectangle((140, 524, 1000, 150), (0.03, 0.04, 0.06, 0.90))
-        if speaker:
-            self.text(speaker, 176, 560, 22, font, color=(0.95, 0.82, 0.45, 1.0))
-        self.text(shown, 176, 610, 28, font, color=(0.95, 0.96, 0.98, 1.0))
-        if show_prompt and shown == line:
-            self.text('left click', 1030, 654, 17, font, color=(0.74, 0.78, 0.84, 0.92))
+        if subtitle_en:
+            shown_en = typewriter_text(subtitle_en, elapsed) if elapsed is not None else subtitle_en
+            if speaker:
+                self.text(speaker, 176, 558, 21, font, color=(0.95, 0.82, 0.45, 1.0))
+            self.text(shown, 176, 602, 27, font, color=(0.95, 0.96, 0.98, 1.0))
+            self.text(shown_en, 176, 636, 17, font, color=(0.76, 0.81, 0.88, 0.92))
+            if show_prompt and shown == line and shown_en == subtitle_en:
+                self.text('left click', 1030, 661, 16, font, color=(0.74, 0.78, 0.84, 0.92))
+        else:
+            if speaker:
+                self.text(speaker, 176, 560, 22, font, color=(0.95, 0.82, 0.45, 1.0))
+            self.text(shown, 176, 610, 28, font, color=(0.95, 0.96, 0.98, 1.0))
+            if show_prompt and shown == line:
+                self.text('left click', 1030, 654, 17, font, color=(0.74, 0.78, 0.84, 0.92))
+
+    def _draw_intro_skip_hint(self):
+        self.rectangle(INTRO_SKIP_RECT, (0.0, 0.0, 0.0, 0.58))
+        self._draw_centered_text(
+            'Hold SPACE to skip', 1115, 43, 17, self._ui_font(), color=(0.88, 0.90, 0.93, 0.90)
+        )
+
+    def _draw_intro_subtitle(self, timestamp):
+        sub = intro_subtitle_at(timestamp)
+        if not sub:
+            return
+        import blf
+        font = self._ui_font()
+        _w, _h, scale, _left, _top = self.canvas()
+        blf.size(font, max(12, 17 * scale))
+        tw, _ = blf.dimensions(font, sub)
+        box_w = min(1240.0, tw / max(1e-4, scale) + 28.0)
+        self.rectangle((640.0 - box_w * 0.5, 689, box_w, 27), (0.0, 0.0, 0.0, 0.62))
+        self._draw_centered_text(sub, 641, 709, 17, font, color=(0.0, 0.0, 0.0, 0.85))
+        self._draw_centered_text(sub, 640, 708, 17, font, color=(0.92, 0.94, 0.97, 0.96))
 
     def item_texture(self, item_id):
         if item_id in self.item_textures:
@@ -1142,23 +1224,23 @@ class RoundUI(bge.types.KX_PythonComponent):
                 for border in ((-4096, -4096, 4096, 9472), (1280, -4096, 4096, 9472),
                                (0, -4096, 1280, 4096), (0, 720, 1280, 4096)):
                     self.rectangle(border, (0, 0, 0, 1))
-                self.rectangle((400, 658, 480, 42), (0, 0, 0, 0.65))
-                self.text('Hold SPACE to skip', 516, 687)
+                self._draw_intro_skip_hint()
+                self._draw_intro_subtitle(getattr(self.movie, 'timestamp', 0.0))
             return
         if phase == OPENING_INTRO:
             now = bge.logic.getRealTime()
             elapsed = now - self.object.get('dialog_line_started', now)
             stage = self.object.get('opening_stage', 'line_0')
             if stage == 'line_0':
-                self._draw_dialog_box('你', OPENING_LINES[0], show_prompt=True, elapsed=elapsed)
+                self._draw_dialog_box('你 / You', OPENING_LINES[0], show_prompt=True, elapsed=elapsed, subtitle_en=OPENING_LINES_EN[0])
             elif stage == 'line_1':
-                self._draw_dialog_box('你', OPENING_LINES[1], show_prompt=True, elapsed=elapsed)
+                self._draw_dialog_box('你 / You', OPENING_LINES[1], show_prompt=True, elapsed=elapsed, subtitle_en=OPENING_LINES_EN[1])
             elif stage in ('look_away', 'snap_back'):
-                self._draw_dialog_box('你', OPENING_LINES[2], show_prompt=False, elapsed=elapsed)
+                self._draw_dialog_box('你 / You', OPENING_LINES[2], show_prompt=False, elapsed=elapsed, subtitle_en=OPENING_LINES_EN[2])
             elif stage == 'line_3':
-                self._draw_dialog_box('你', OPENING_LINES[3], show_prompt=True, elapsed=elapsed)
+                self._draw_dialog_box('你 / You', OPENING_LINES[3], show_prompt=True, elapsed=elapsed, subtitle_en=OPENING_LINES_EN[3])
             else:
-                self._draw_dialog_box('你', OPENING_LINES[4], show_prompt=True, elapsed=elapsed)
+                self._draw_dialog_box('你 / You', OPENING_LINES[4], show_prompt=True, elapsed=elapsed, subtitle_en=OPENING_LINES_EN[4])
             return
         if phase == PLAYING:
             escape_runtime.draw_hud(self)
@@ -1172,14 +1254,22 @@ class RoundUI(bge.types.KX_PythonComponent):
             now = bge.logic.getRealTime()
             elapsed = now - self.object.get('dialog_line_started', now)
             lines = self.object.get('dialog_lines', [])
+            lines_en = self.object.get('dialog_lines_en', [])
             idx = self.object.get('dialog_index', 0)
             line = lines[idx] if 0 <= idx < len(lines) else ''
-            self._draw_dialog_box(self.object.get('dialog_speaker', ''), line, show_prompt=True, elapsed=elapsed)
+            line_en = lines_en[idx] if 0 <= idx < len(lines_en) else ''
+            self._draw_dialog_box(
+                self.object.get('dialog_speaker', ''),
+                line, show_prompt=True, elapsed=elapsed, subtitle_en=line_en,
+            )
             return
         if phase == EXAM_WRONG:
             elapsed = bge.logic.getRealTime() - self.object.get('exam_wrong_started', bge.logic.getRealTime())
             if elapsed <= EXAM_WRONG_TEXT_DURATION:
-                self._draw_dialog_box('你', '（答案好像...不是這個）', show_prompt=False, elapsed=elapsed)
+                self._draw_dialog_box(
+                    '你', EXAM_WRONG_LINE,
+                    show_prompt=False, elapsed=elapsed, subtitle_en=EXAM_WRONG_LINE_EN,
+                )
             return
         if phase == EXAM_PAPER:
             font = self._ui_font()

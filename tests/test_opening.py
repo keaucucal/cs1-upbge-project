@@ -781,5 +781,127 @@ class OpeningRound(unittest.TestCase):
         self.ui.start({'Development shortcuts': False})
         self.assertAlmostEqual(self.ui.audio.master_volume, 0.5, places=2)
 
+    def test_opening_bilingual_subtitles(self):
+        cues = self.ui_module.INTRO_SUBTITLES_EN
+        self.assertEqual(len(cues), 9)
+        prev_end = -1.0
+        for start, end, text in cues:
+            self.assertLess(start, end)
+            self.assertLessEqual(prev_end, start)
+            self.assertTrue(text.strip())
+            prev_end = end
+
+        expected_hits = (
+            (0.0, "Already 10 PM"),
+            (8.0, "so late"),
+            (9.0, "came back for my laptop"),
+            (11.0, "association fee"),
+            (15.0, "nearly broke"),
+            (21.0, "short on cash"),
+            (25.0, "not going to pay"),
+            (28.0, "really sorry"),
+            (36.0, "WHY DIDN'T YOU"),
+        )
+        for ts, needle in expected_hits:
+            self.assertIn(needle, self.ui_module.intro_subtitle_at(ts))
+        for gap_ts in (5.5, 13.6, 19.5, 32.0, 40.0):
+            self.assertEqual(self.ui_module.intro_subtitle_at(gap_ts), '')
+
+        # Movie timestamp tracking
+        self.ui.activate('crosshair')
+        self.assertIsNotNone(self.ui.movie)
+        self.assertEqual(self.ui.movie.timestamp, 0.0)
+        self.audio.position = 1.5
+        self.clock = 1.5
+        self.ui.movie.update(self.clock, False)
+        self.assertAlmostEqual(self.ui.movie.timestamp, 1.5, places=3)
+
+        # OPENING_LINES_EN checks
+        en_lines = self.ui_module.OPENING_LINES_EN
+        self.assertEqual(len(en_lines), len(self.ui_module.OPENING_LINES))
+        for en_line in en_lines:
+            self.assertTrue(en_line.strip())
+            self.assertNotIn('Ghost', en_line)
+            self.assertEqual(self.ui_module.typewriter_text(en_line, 0.30), en_line)
+
+        # Verify INTRO rendering positions (skip top-right, EN subtitle pill below y=687)
+        rects = []
+        centered = []
+        fake_blf = types.SimpleNamespace(
+            size=lambda font, sz: None,
+            dimensions=lambda font, txt: (len(txt) * 8.0, 16.0),
+        )
+        with patch.dict(sys.modules, {'blf': fake_blf}), \
+             patch.object(self.ui, 'rectangle', side_effect=lambda r, c: rects.append((r, c))), \
+             patch.object(self.ui, '_draw_centered_text', side_effect=lambda *a, **k: centered.append((a, k))), \
+             patch.object(self.ui, '_ui_font', return_value=0):
+            self.ui.draw_screen(self.ui_module.INTRO)
+
+        skip_calls = [c for c in centered if c[0][0] == 'Hold SPACE to skip']
+        self.assertEqual(len(skip_calls), 1)
+        self.assertLess(skip_calls[0][0][2], 100)
+        self.assertGreater(skip_calls[0][0][1], 900)
+
+        sub_rects = [r for r, _c in rects if 687 < r[1] < 720]
+        self.assertEqual(len(sub_rects), 1)
+        self.assertTrue(any('Already 10 PM' in c[0][0] for c in centered))
+
+        # Verify OPENING_INTRO passes both Chinese primary and English secondary lines
+        dialog_calls = []
+        stage_to_idx = (
+            ('line_0', 0),
+            ('line_1', 1),
+            ('look_away', 2),
+            ('snap_back', 2),
+            ('line_3', 3),
+            ('line_4', 4),
+        )
+        self.owner['dialog_line_started'] = 0.0
+        with patch.object(self.ui, '_draw_dialog_box', side_effect=lambda *a, **k: dialog_calls.append((a, k))):
+            for stage, idx in stage_to_idx:
+                self.owner['opening_stage'] = stage
+                self.ui.draw_screen(self.ui_module.OPENING_INTRO)
+                args, kwargs = dialog_calls[-1]
+                self.assertEqual(args[0], '你 / You')
+                self.assertEqual(args[1], self.ui_module.OPENING_LINES[idx])
+                self.assertEqual(kwargs.get('subtitle_en'), en_lines[idx])
+
+        # Verify bilingual speaker helper and all remaining dialog boxes
+        self.assertEqual(self.ui_module.bilingual_speaker('你'), '你 / You')
+        self.assertEqual(self.ui_module.bilingual_speaker('會長'), '會長 / Chairman')
+
+        self.ui_module.enter_negotiation_dialog(self.scene)
+        self.assertEqual(self.owner['dialog_speaker'], '會長')
+        self.assertEqual(len(self.owner['dialog_lines']), 2)
+        self.assertEqual(len(self.owner['dialog_lines_en']), 2)
+        for en_line in self.owner['dialog_lines_en']:
+            self.assertEqual(self.ui_module.typewriter_text(en_line, 0.30), en_line)
+        with patch.object(self.ui, '_draw_dialog_box', side_effect=lambda *a, **k: dialog_calls.append((a, k))):
+            for idx in (0, 1):
+                self.owner['dialog_index'] = idx
+                self.ui.draw_screen(self.ui_module.DIALOG)
+                args, kwargs = dialog_calls[-1]
+                self.assertEqual(args[0], '會長')
+                self.assertEqual(args[1], self.ui_module.NEGOTIATION_LINES[idx])
+                self.assertEqual(kwargs.get('subtitle_en'), self.ui_module.NEGOTIATION_LINES_EN[idx])
+
+        self.ui_module.enter_safe_wrong_dialog(self.scene)
+        self.assertEqual(len(self.owner['dialog_lines']), 1)
+        self.assertEqual(len(self.owner['dialog_lines_en']), 1)
+        with patch.object(self.ui, '_draw_dialog_box', side_effect=lambda *a, **k: dialog_calls.append((a, k))):
+            self.ui.draw_screen(self.ui_module.DIALOG)
+            args, kwargs = dialog_calls[-1]
+            self.assertEqual(args[0], '你')
+            self.assertEqual(args[1], self.ui_module.SAFE_WRONG_LINES[0])
+            self.assertEqual(kwargs.get('subtitle_en'), self.ui_module.SAFE_WRONG_LINES_EN[0])
+
+        self.owner['exam_wrong_started'] = self.clock
+        with patch.object(self.ui, '_draw_dialog_box', side_effect=lambda *a, **k: dialog_calls.append((a, k))):
+            self.ui.draw_screen(self.ui_module.EXAM_WRONG)
+            args, kwargs = dialog_calls[-1]
+            self.assertEqual(args[0], '你')
+            self.assertEqual(args[1], self.ui_module.EXAM_WRONG_LINE)
+            self.assertEqual(kwargs.get('subtitle_en'), self.ui_module.EXAM_WRONG_LINE_EN)
+
 
 if __name__ == '__main__': unittest.main()

@@ -10,11 +10,13 @@ class Movie:
         import bge
 
         self.camera = scene.objects["Delta Intro Camera"]
+        self._sync_camera_projection()
         self.texture = None
         self.audio = None
         self.source = None
         self.closed = False
         self.held_since = None
+        self.timestamp = 0.0
         self.started = bge.logic.getRealTime()
         movie_path = bge.logic.expandPath(path)
         if not Path(movie_path).is_file():
@@ -39,12 +41,30 @@ class Movie:
             self.close()
             raise
 
+    def _sync_camera_projection(self):
+        import bge
+        import mathutils
+        w = max(1, bge.render.getWindowWidth())
+        h = max(1, bge.render.getWindowHeight())
+        matrix_cls = getattr(mathutils, 'Matrix', None)
+        if matrix_cls is not None:
+            scale = min(w / 1280.0, h / 720.0)
+            near, far = 0.1, 100.0
+            self.camera.projection_matrix = matrix_cls((
+                ((160.0 * scale) / w, 0.0, 0.0, 0.0),
+                (0.0, (160.0 * scale) / h, 0.0, 0.0),
+                (0.0, 0.0, -2.0 / (far - near), -(far + near) / (far - near)),
+                (0.0, 0.0, 0.0, 1.0),
+            ))
+        else:
+            self.camera.ortho_scale = max(16.0, 9.0 * w / h)
+
     def update(self, now, space_held):
         """Return True on EOF or a continuous hold. Release resets the hold."""
         import bge
         if self.closed:
             return True
-        self.camera.ortho_scale = max(16.0, 9.0 * bge.render.getWindowWidth() / max(1, bge.render.getWindowHeight()))
+        self._sync_camera_projection()
         self.held_since = (self.held_since if self.held_since is not None else now) if space_held else None
         if self.held_since is not None and now - self.held_since >= HOLD_TO_SKIP:
             self.close()
@@ -52,6 +72,7 @@ class Movie:
         # Audio is the master clock while active; keep decoding until video EOF.
         elapsed = max(0.0, now - self.started)
         timestamp = self.audio.position if self.audio.status else elapsed
+        self.timestamp = timestamp
         self.texture.refresh(True, timestamp)
         if self.source.status in (bge.texture.SOURCE_ERROR, bge.texture.SOURCE_EMPTY):
             raise RuntimeError('Opening video decoding failed')
