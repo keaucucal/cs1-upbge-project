@@ -96,12 +96,14 @@ class OpeningRound(unittest.TestCase):
             'Delta Intro Camera': GameObject(),
             'delta_start': GameObject(), 'Ghost': self.ghost}),
             post_draw=[], restart=lambda: None)
-        self.keys = {k: Input() for k in ('space', 'enter', 'f6', 'f7', 'escape', 'menu', 'reconnect')}
+        self.keys = {k: Input() for k in ('space', 'enter', 'f6', 'f7', 'escape', 'menu', 'reconnect', 'skip')}
+        self.keys.update({k: Input() for k in '12345'})
         self.audio = Audio()
         self.bge = types.SimpleNamespace(
             types=types.SimpleNamespace(KX_PythonComponent=object),
             events=types.SimpleNamespace(SPACEKEY='space', ENTERKEY='enter',
-                F6KEY='f6', F7KEY='f7', ESCKEY='escape', LEFTMOUSE='left', MKEY='menu', RKEY='reconnect'),
+                ONEKEY='1', TWOKEY='2', THREEKEY='3', FOURKEY='4', FIVEKEY='5',
+                F6KEY='f6', F7KEY='f7', ESCKEY='escape', LEFTMOUSE='left', MKEY='menu', RKEY='reconnect', TKEY='skip'),
             logic=types.SimpleNamespace(globalDict={}, getCurrentScene=lambda: self.scene,
                 getRealTime=lambda: self.clock, keyboard=types.SimpleNamespace(inputs=self.keys),
                 mouse=types.SimpleNamespace(position=(0, 0), inputs={'left': Input()}),
@@ -130,6 +132,14 @@ class OpeningRound(unittest.TestCase):
         self.ui.close_camera()
         self.file_exists.stop()
         self.modules.stop()
+
+    def test_hotbar_number_keys_follow_slot_order(self):
+        import escape_runtime
+        self.assertIsNone(escape_runtime._pressed_slot(self.keys))
+        for index, key in enumerate('12345'):
+            self.keys[key].activated = True
+            self.assertEqual(escape_runtime._pressed_slot(self.keys), index)
+            self.keys[key].activated = False
 
     def camera_boundary(self, count=1):
         import round_camera
@@ -198,12 +208,127 @@ class OpeningRound(unittest.TestCase):
             on_tick()
         self.click_left()
 
-    def tracking_frame(self, receiver, sequence=1, opened=False):
+    def tracking_frame(self, receiver, sequence=1, opened=False, scores=None):
         import json
         camera = self.ui.camera
         receiver.queue.append(json.dumps({'session': camera.session, 'seq': sequence,
             'status': 'ready', 'frame': True, 'barrier': camera.barrier,
-            'eyes_open': opened, 'face_detected': opened}).encode())
+            'eyes_open': opened, 'face_detected': scores is not None or opened,
+            'blink_l': scores[0] if scores else None,
+            'blink_r': scores[1] if scores else None}).encode())
+
+    def test_difficulty_keyboard_cancel_and_apply(self):
+        self.bge.events.DOWNARROWKEY = 'down'
+        self.keys['down'] = Input()
+        self.ui.activate('difficulty_menu')
+        self.keys['down'].activated = True
+        self.ui.update()
+        self.assertEqual(self.ui.pending_level, 2)
+        self.ui.activate('cancel')
+        self.assertEqual(self.ui.level, 1)
+        self.assertEqual(self.ui.ghost_speed, 4.6)
+        self.ui.activate('difficulty_menu')
+        self.ui.update()
+        self.keys['down'].activated = False
+        self.keys['enter'].activated = True
+        self.ui.update()
+        self.assertFalse(self.ui.difficulty_menu_open)
+        self.assertEqual(self.ui.level, 2)
+        self.assertEqual(self.bge.logic.globalDict['ghost_pursuit_speed'], 5.2)
+        self.assertEqual(self.owner['round_phase'], 'title')
+
+    def test_difficulty_mouse_and_no_click_through(self):
+        self.ui.activate('difficulty_menu')
+        mouse = self.bge.logic.mouse
+        mouse.inputs['left'].activated = True
+        mouse.position = (.85, .5)
+        self.ui.update()
+        self.assertFalse(self.ui.difficulty_menu_open)
+        self.assertEqual(self.ui.level, 1)
+        for index, (x, y, w, h) in enumerate(self.ui_module.DIFFICULTY_ROWS):
+            self.ui.activate('difficulty_menu')
+            mouse.position = ((x+w/2)/1280, (y+h/2)/720)
+            self.ui.update()
+            self.assertEqual(self.ui.level, index)
+            self.assertFalse(self.ui.difficulty_menu_open)
+            self.assertEqual(self.owner['round_phase'], 'title')
+        self.assertEqual(self.ui.difficulty_name, '惡夢')
+        self.assertEqual(self.ui.ghost_speed, 6.)
+
+    def test_each_difficulty_blink_timing(self):
+        import round_camera
+        for _, _, minimum in self.ui_module.DIFFICULTIES:
+            for simulated in (True, False):
+                blink = round_camera.Blink()
+                self.assertTrue(blink.pursuit(0., simulated, not simulated, minimum))
+                self.assertTrue(blink.pursuit(minimum - .001, False, False, minimum))
+                self.assertFalse(blink.pursuit(minimum, False, False, minimum))
+                self.assertTrue(blink.pursuit(2., simulated, not simulated, minimum))
+                self.assertTrue(blink.pursuit(3., simulated, not simulated, minimum))
+                self.assertFalse(blink.pursuit(3.1, False, False, minimum))
+
+    def test_one_closed_packet_survives_same_poll_reopening(self):
+        sockets, _ = self.camera_boundary()
+        self.tracking_frame(sockets[0], 1, opened=True)
+        self.ui.update()
+        self.ui.movie.close()
+        self.ui.movie = None
+        self.ui.enter_play()
+        self.ui.sync_phase()
+        self.tracking_frame(sockets[0], 2, opened=False)
+        self.tracking_frame(sockets[0], 3, opened=True)
+        self.ui.poll_camera()
+        self.assertTrue(self.ui.camera.eyes_open)
+        self.assertFalse(self.ui_module.eyes_open(self.scene))
+        self.clock += .08
+        self.ui.poll_camera()
+        self.assertEqual(self.ui.eyelid_amount(), 0.)
+        self.assertFalse(self.ui_module.eyes_open(self.scene))
+        self.clock += .27
+        self.ui.poll_camera()
+        self.assertFalse(self.ui_module.eyes_open(self.scene))
+        self.clock += .02
+        self.ui.poll_camera()
+        self.assertTrue(self.ui_module.eyes_open(self.scene))
+        self.clock += .15
+        self.ui.poll_camera()
+        self.assertEqual(self.ui.blink.amount, 0.)
+
+    def test_eyelids_follow_latest_scores_independently_of_pursuit(self):
+        sockets, _ = self.camera_boundary()
+        self.tracking_frame(sockets[0], 1, True, (.05, .04))
+        self.ui.update()
+        self.ui.movie.close()
+        self.ui.movie = None
+        self.ui.enter_play()
+        self.ui.sync_phase()
+        samples = [(.08, .98, 0.), (.30, .38, .25), (.5, .5, .5),
+                   (.77, .70, .75), (.91, .95, 1.), (.24, .26, .175), (.04, .03, 0.)]
+        for seq, (left, right, expected) in enumerate(samples, 2):
+            self.clock += .02
+            self.tracking_frame(sockets[0], seq, min(left, right) < .45, (left, right))
+            self.ui.poll_camera()
+            self.assertAlmostEqual(self.ui.eyelid_amount(), expected)
+        self.assertFalse(self.ui_module.eyes_open(self.scene))
+        self.tracking_frame(sockets[0], 9, False, (.99, .99))
+        self.ui.poll_camera()
+        self.tracking_frame(sockets[0], 10, False)
+        self.ui.poll_camera()
+        self.assertEqual(self.ui.eyelid_amount(), 0.)
+
+    def test_long_blink_and_reclosing_during_recovery(self):
+        import round_camera
+        blink = round_camera.Blink()
+        self.assertTrue(blink.update(0, True))
+        self.assertTrue(blink.update(1, True))
+        self.assertEqual(blink.amount, 1.)
+        self.assertFalse(blink.update(1.01, False))
+        self.assertFalse(blink.update(1.08, False))
+        self.assertAlmostEqual(blink.amount, .5)
+        self.assertTrue(blink.update(1.08, True))
+        self.assertAlmostEqual(blink.amount, .5)
+        self.assertTrue(blink.update(1.2, False))
+        self.assertFalse(blink.update(1.25, False))
 
     def test_room_return_retains_established_camera_two_second_deadline(self):
         import escape_runtime
@@ -566,12 +691,8 @@ class OpeningRound(unittest.TestCase):
         self.ui.start({'Development shortcuts': False})
 
     def complete_escape(self):
-        import escape_runtime
-        game = escape_runtime.get_round()
-        for target in ('office_door', 'key', 'crowbar', 'room_return',
-                       'power_door', 'fuse', 'power_panel', 'room_return', 'lab_door',
-                       'usb', 'room_return', 'exit'):
-            game.interact(target)
+        game = self.complete_escape_without_exit()
+        self.assertEqual(game.interact('exit').ending, 'usb')
         return game
 
     def test_partial_progress_menu_restart_resets_round_and_replays_opening(self):
@@ -622,14 +743,46 @@ class OpeningRound(unittest.TestCase):
         self.assertEqual(self.owner['round_phase'], 'playing')
         self.assertFalse(self.player.suspended)
 
-    def complete_escape_without_exit(self):
+    def reach_lab(self):
         import escape_runtime
         game = escape_runtime.get_round()
-        for target in ('office_door', 'key', 'crowbar', 'room_return',
-                       'power_door', 'fuse', 'power_panel', 'room_return', 'lab_door',
-                       'usb', 'room_return'):
+        for target in ('office_door', 'key', 'crowbar', 'room_return'):
             game.interact(target)
+        self.assertTrue(game.select_item('key'))
+        for target in ('power_door', 'fuse', 'power_panel', 'room_return'):
+            game.interact(target)
+        self.assertTrue(game.select_item('crowbar'))
+        self.assertEqual(game.interact('lab_door').scene, 'lab')
         return game
+
+    def complete_escape_without_exit(self):
+        game = self.reach_lab()
+        game.interact('usb')
+        self.assertEqual(game.interact('room_return').selected_item, 'usb')
+        return game
+
+    def test_exam_ending_without_usb(self):
+        self.play_without_intro()
+        game = self.reach_lab()
+        self.assertEqual(game.submit_exam('NO'), 'passed')
+        game.interact('room_return')
+        self.assertEqual(game.interact('exit').ending, 'exam')
+
+    def test_no_tutorial_option(self):
+        actions = [action for action, _ in self.ui_module.BUTTONS[self.ui_module.TITLE]]
+        self.assertEqual(actions, ['crosshair', 'camera', 'volume_menu', 'difficulty_menu'])
+
+    def test_legacy_story_flag_cannot_start_tutorial(self):
+        self.owner['story_enabled'] = True
+        self.ui.start({'Development shortcuts': False})
+        self.ui.activate('crosshair')
+        self.keys['space'].active = True
+        self.ui.update()
+        self.clock += 1
+        self.ui.update()
+        self.complete_opening_intro()
+        self.assertEqual(self.owner['round_phase'], 'playing')
+        self.assertFalse(self.player.suspended)
 
     def test_escape_exit_fades_plays_outro_and_allows_hold_space_skip_to_success(self):
         import escape_runtime
@@ -722,7 +875,7 @@ class OpeningRound(unittest.TestCase):
         view = escape_runtime.interact(self.scene, 'crowbar')
         self.assertEqual(view.inventory, ('crowbar',))
         view = escape_runtime.interact(self.scene, 'key')
-        self.assertEqual(view.inventory, ('key', 'crowbar'))
+        self.assertEqual(view.inventory, ('crowbar', 'key'))
         self.assertIsNone(view.outcome)
         escape_runtime.interact(self.scene, 'room_return')
         self.clock = 9.999
@@ -754,6 +907,62 @@ class OpeningRound(unittest.TestCase):
         self.ui.update()
         self.assertEqual(self.owner['round_phase'], 'intro')
         self.assertTrue(self.player.suspended)
+
+    def test_volume_click_drag_and_return_do_not_activate_title_rows(self):
+        self.ui.activate('volume_menu')
+        mouse = self.bge.logic.mouse
+        button = mouse.inputs['left']
+        def click(rect):
+            x, y, w, h = rect
+            mouse.position = ((x+w/2)/1280, (y+h/2)/720)
+            button.activated = True
+            self.ui.update()
+            button.activated = False
+        controls = self.ui_module.VOLUME_CONTROLS
+        click(controls['vol_slider'])
+        self.assertAlmostEqual(self.ui.audio.master_volume, .5)
+        button.active = True
+        mouse.position = (.9, .4)
+        self.ui.update()
+        self.assertEqual(self.ui.audio.master_volume, 1.)
+        button.active = False
+        self.ui.update()
+        click(controls['vol_mute'])
+        self.assertTrue(self.ui.audio.muted)
+        click(controls['vol_mute'])
+        with patch.object(self.ui.audio, 'play_sfx') as play:
+            click(controls['vol_test'])
+            play.assert_called_once_with('door')
+        click(controls['vol_close'])
+        self.assertFalse(self.ui.volume_menu_open)
+        self.assertFalse(self.ui.difficulty_menu_open)
+        self.assertEqual(self.owner['round_phase'], 'title')
+
+    def test_failure_keyboard_choice_returns_to_menu(self):
+        self.play_without_intro()
+        self.ui_module.finish_round(self.scene, 'failure')
+        self.ui.update()
+        self.bge.events.DOWNARROWKEY = 'down'
+        self.keys['down'] = Input()
+        self.keys['down'].activated = True
+        self.ui.update()
+        self.keys['down'].activated = False
+        self.keys['enter'].activated = True
+        self.ui.update()
+        self.assertEqual(self.owner['round_phase'], 'title')
+
+    def test_failure_retry_and_success_menu_clicks(self):
+        self.play_without_intro()
+        mouse = self.bge.logic.mouse
+        for phase, expected in [('failure', 'playing'), ('success', 'title')]:
+            self.assertTrue(self.ui_module.finish_round(self.scene, phase))
+            self.ui.update()
+            _, (x, y, w, h) = self.ui_module.BUTTONS[phase][0]
+            mouse.position = ((x+w/2)/1280, (y+h/2)/720)
+            mouse.inputs['left'].activated = True
+            self.ui.update()
+            mouse.inputs['left'].activated = False
+            self.assertEqual(self.owner['round_phase'], expected)
 
     def test_title_volume_menu_adjusts_and_persists_volume(self):
         self.assertFalse(self.ui.volume_menu_open)

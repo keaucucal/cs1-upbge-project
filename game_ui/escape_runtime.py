@@ -2,8 +2,7 @@
 import bge
 import math
 import mathutils
-import minimap
-from escape_flow import EscapeRound, ITEM_REGISTRY
+from escape_flow import EscapeRound
 
 Euler = mathutils.Euler
 Vector = getattr(mathutils, 'Vector', lambda xyz=(0, 0, 0): xyz)
@@ -13,7 +12,6 @@ _scene = None
 _prompt = ''
 _toast_text = ''
 _toast_until = 0.0
-_font = None
 _initial_world = None
 _grace_until = 0.0
 _pause_started = None
@@ -340,8 +338,15 @@ def reset(scene):
         pass
 
 
+def protect_departure():
+    """Give the player time to leave the encounter or a safe room."""
+    global _grace_until
+    now = bge.logic.getRealTime() if _pause_started is None else _pause_started
+    _grace_until = now + 2.0
+
+
 def grace_remaining(scene):
-    """Remaining active gameplay seconds of protection after a safe-room return."""
+    """Remaining active gameplay seconds of protection."""
     now = bge.logic.getRealTime() if _pause_started is None else _pause_started
     return max(0.0, _grace_until - now)
 
@@ -369,12 +374,10 @@ def ghost_activity_allowed(scene):
 
 
 def apply_view(scene, previous):
-    global _grace_until
     view = get_round().view()
     _set_highlight(scene, None)
     if previous is not None and previous.scene != 'delta' and view.scene == 'delta':
-        now = bge.logic.getRealTime() if _pause_started is None else _pause_started
-        _grace_until = now + 2.0
+        protect_departure()
     cache = _get_scene_cache(scene)
     for obj in cache['highlights']:
         obj.setVisible(False, True)
@@ -483,6 +486,15 @@ def check_capture(scene):
     return round_ui.begin_capture(scene)
 
 
+def _pressed_slot(keys):
+    events = bge.events
+    for index, key in enumerate((events.ONEKEY, events.TWOKEY, events.THREEKEY,
+                                 events.FOURKEY, events.FIVEKEY)):
+        if keys[key].activated:
+            return index
+    return None
+
+
 def update(scene):
     global _prompt, _toast_text, _toast_until, _equip_timer, _last_update_t
     now = bge.logic.getRealTime()
@@ -503,11 +515,16 @@ def update(scene):
         delta -= 1
     if wheel_down is not None and wheel_down in mouse_inputs and mouse_inputs[wheel_down].activated:
         delta += 1
-    if delta != 0:
-        prev_sel = game.view().selected_item
-        new_sel = game.cycle_slot(delta)
-        if new_sel != prev_sel:
-            _equip_timer = 0.18
+    slot = _pressed_slot(bge.logic.keyboard.inputs)
+    previous = game.selected_item
+    if slot is not None:
+        inventory = game.view().inventory
+        if slot < len(inventory):
+            game.select_item(inventory[slot])
+    elif delta:
+        game.cycle_slot(delta)
+    if game.selected_item != previous:
+        _equip_timer = 0.18
 
     camera = scene.active_camera
     view = game.view()
@@ -565,81 +582,6 @@ def update(scene):
 
 
 def draw_hud(ui):
-    import blf
-    global _font
-    if _font is None:
-        _font = 0
-        # Bundled font path is supplied by the scene builder for Chinese HUD text.
-        path = ui.object.get('escape_font', '')
-        if path:
-            _font = blf.load(bge.logic.expandPath(path))
-    width, height, scale, left, top = ui.canvas()
-    view = get_round().view()
-    now = bge.logic.getRealTime()
-    center_msg = _prompt if _prompt else (_toast_text if now < _toast_until else '')
-    audio = getattr(ui, 'audio', None)
-    if audio is not None:
-        audio_label = 'N 靜音（已靜音）' if audio.muted else f'N 靜音（{int(round(audio.master_volume * 100))}%）'
-    else:
-        audio_label = ''
-    lines = [(view.objective, 236, 38),
-             (view.message, 236, 72),
-             (center_msg, 470, 600),
-             ('M 回主選單', 1060, 30),
-             ('攝影機模式' if ui.object.get('round_mode') == 'camera' else '純準心模式', 1060, 65),
-             (audio_label, 1060, 100)]
-    if view.cash_hint:
-        ui.rectangle((222, 14, 740, 112), (.01, .02, .025, .78))
-        ui.text(view.cash_hint, 236, 106, 20, font=_font, color=(0.98, 0.90, 0.60, 1.0))
-    else:
-        ui.rectangle((222, 14, 740, 80), (.01, .02, .025, .78))
-    if center_msg:
-        ui.rectangle((440, 560, 800, 65), (.01, .02, .025, .80))
-    for text, x, y in lines:
-        if not text:
-            continue
-        ui.text(text, x, y, 22, font=_font)
-
-    minimap.draw_minimap(ui, view)
-
-    # Semi-transparent stamina bar: grey border, white fill when active, deep crimson when exhausted
-    player = ui.scene.objects.get('player') or getattr(ui, 'player', None)
-    if player is not None:
-        hud_alpha = float(player.get('stamina_hud_alpha', 0.0))
-        if hud_alpha > 0.01:
-            stamina = max(0.0, min(1.0, float(player.get('stamina', 1.0))))
-            exhausted = bool(player.get('stamina_exhausted', False))
-            bar_x, bar_y, bar_w, bar_h = 500, 636, 280, 10
-            ui.rectangle((bar_x - 2, bar_y - 2, bar_w + 4, bar_h + 4), (0.58, 0.60, 0.64, 0.55 * hud_alpha))
-            ui.rectangle((bar_x, bar_y, bar_w, bar_h), (0.04, 0.05, 0.06, 0.42 * hud_alpha))
-            if stamina > 0.001:
-                fill_col = (0.62, 0.08, 0.08, 0.72 * hud_alpha) if exhausted else (0.96, 0.96, 0.96, 0.68 * hud_alpha)
-                ui.rectangle((bar_x, bar_y, bar_w * stamina, bar_h), fill_col)
-            if exhausted:
-                ui.text('體力耗盡', bar_x + bar_w + 10, bar_y + 10, 16, font=_font, color=(0.82, 0.22, 0.20, 0.85 * hud_alpha))
-
-    # Dynamic bottom-center Minecraft-style hotbar (hidden until at least 1 item is collected)
-    if view.inventory:
-        slot_size, gap = 52, 6
-        n_slots = len(view.inventory)
-        total_w = n_slots * slot_size + (n_slots - 1) * gap
-        start_x = (1280 - total_w) / 2
-        bar_y = 656
-        for idx, item_id in enumerate(view.inventory):
-            sx = start_x + idx * (slot_size + gap)
-            selected = (item_id == view.selected_item)
-            border_col = (0.96, 0.96, 0.96, 0.92) if selected else (0.55, 0.58, 0.62, 0.52)
-            bg_col = (0.06, 0.08, 0.10, 0.74) if selected else (0.02, 0.03, 0.04, 0.58)
-            pad = 3 if selected else 2
-            ui.rectangle((sx - pad, bar_y - pad, slot_size + pad * 2, slot_size + pad * 2), border_col)
-            ui.rectangle((sx, bar_y, slot_size, slot_size), bg_col)
-            tex = ui.item_texture(item_id) if hasattr(ui, 'item_texture') else None
-            if tex is not None:
-                ui.image(tex, (sx + 5, bar_y + 5, slot_size - 10, slot_size - 10))
-            else:
-                meta = ITEM_REGISTRY.get(item_id, {})
-                ui.text(meta.get('label', item_id), sx + 6, bar_y + 32, 15, font=_font)
-        if view.selected_item in ITEM_REGISTRY:
-            sel_label = ITEM_REGISTRY[view.selected_item]['label']
-            ui.text(sel_label, start_x + total_w + 12, bar_y + 34, 18, font=_font, color=(0.92, 0.94, 0.96, 0.92))
-    # The source scene owns the hollow-circle Reticle_UI.
+    import field_hud
+    toast = _toast_text if bge.logic.getRealTime() < _toast_until else ''
+    field_hud.draw(ui, get_round().view(), _prompt, toast)

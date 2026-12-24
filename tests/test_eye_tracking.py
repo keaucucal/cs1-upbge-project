@@ -10,8 +10,14 @@ spec.loader.exec_module(daemon)
 
 
 class TrackingFrames(unittest.TestCase):
-    def test_both_eye_threshold_duration_and_short_blink(self):
+    def test_first_closed_sample_counts_but_winking_does_not(self):
         eyes = daemon.EyeState()
+        self.assertTrue(eyes.sample(0, True, .99, .44))
+        self.assertFalse(eyes.sample(.033, True, .45, .45))
+        self.assertTrue(eyes.sample(.066, True, .12, .12))
+
+    def test_optional_debounce(self):
+        eyes = daemon.EyeState(close_debounce=.10)
         self.assertTrue(eyes.sample(0, True, .45, .44))
         self.assertTrue(eyes.sample(.1, True, .45, .45))
         self.assertTrue(eyes.sample(.199, True, .45, .45))

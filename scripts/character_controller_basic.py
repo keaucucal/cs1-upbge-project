@@ -172,7 +172,3 @@ class ThirdPerson(bge.types.KX_PythonComponent):
             character.walkDirection = world_vec
         else:
             self.object.applyMovement(local_vec, True)
-
-        if inputs[bge.events.SPACEKEY].activated and character is not None:
-            if character.onGround:
-                character.jump()

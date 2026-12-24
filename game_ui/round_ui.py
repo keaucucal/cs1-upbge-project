@@ -7,6 +7,7 @@ import bge
 import intro
 import escape_runtime
 import round_camera
+from phone import Phone
 import round_audio
 
 UI_NAME = "Delta Round UI"
@@ -76,47 +77,42 @@ EXAM_NO_RECT = (
     438 * (470 / 1400),
     620 * (130 / 1980),
 )
-LABELS = ("title", "start", "objective", "success", "failure", "retry", "menu")
 
 # Rectangles use a 1280 × 720 reference canvas with a top-left origin.
 BUTTONS = {
     TITLE: (
-        ("camera", (112, 386, 390, 62)),
-        ("crosshair", (112, 460, 390, 62)),
-        ("volume_menu", (112, 534, 390, 56)),
-        ("ghost_speed_menu", (112, 602, 390, 56)),
+        ("crosshair", (112, 281, 390, 62)),
+        ("camera", (112, 349, 390, 62)),
+        ("volume_menu", (112, 417, 390, 56)),
+        ("difficulty_menu", (112, 485, 390, 56)),
     ),
-    SUCCESS: (("menu", (509, 404, 262, 62)),),
+    SUCCESS: (("menu", (112, 382, 352, 62)),),
     FAILURE: (
-        ("retry", (362, 404, 262, 62)),
-        ("menu", (656, 404, 262, 62)),
+        ("retry", (112, 382, 352, 62)),
+        ("menu", (112, 458, 352, 62)),
     ),
 }
 
-VOLUME_PANEL_RECT = (536, 386, 424, 204)
-VOLUME_SLIDER_RECT = (566, 464, 364, 28)
-VOLUME_CONTROLS = (
-    ("vol_close", (918, 396, 32, 30)),
-    ("vol_slider", VOLUME_SLIDER_RECT),
-    ("vol_down", (566, 518, 76, 44)),
-    ("vol_up", (652, 518, 76, 44)),
-    ("vol_mute", (738, 518, 114, 44)),
-    ("vol_test", (862, 518, 68, 44)),
-)
+VOLUME_SLIDER_RECT = (165, 266, 276, 50)
+VOLUME_CONTROLS = {
+    'vol_slider': VOLUME_SLIDER_RECT,
+    'vol_down': (106, 266, 52, 50),
+    'vol_up': (448, 266, 52, 50),
+    'vol_mute': (112, 350, 390, 62),
+    'vol_test': (112, 425, 390, 62),
+    'vol_close': (112, 500, 390, 62),
+}
+VOLUME_ROWS = ('vol_mute', 'vol_test', 'vol_close')
 
-GHOST_SPEED_MIN = 2.5
-GHOST_SPEED_MAX = 8.0
 GHOST_SPEED_DEFAULT = 4.6
-GHOST_SPEED_STEP = 0.5
-GHOST_SPEED_PANEL_RECT = (536, 386, 424, 204)
-GHOST_SPEED_SLIDER_RECT = (566, 464, 364, 28)
-GHOST_SPEED_CONTROLS = (
-    ("gs_close", (918, 396, 32, 30)),
-    ("gs_slider", GHOST_SPEED_SLIDER_RECT),
-    ("gs_down", (566, 518, 86, 44)),
-    ("gs_up", (662, 518, 86, 44)),
-    ("gs_reset", (758, 518, 172, 44)),
+# Label, pursuit speed (m/s), minimum pursuit per blink (seconds).
+DIFFICULTIES = (
+    ('簡單', 3.5, .24),
+    ('普通', GHOST_SPEED_DEFAULT, .36),
+    ('困難', 5.2, .46),
+    ('惡夢', 6.0, .58),
 )
+DIFFICULTY_ROWS = tuple((112, 237 + i*84, 390, 72) for i in range(len(DIFFICULTIES)))
 
 
 def is_playing(scene):
@@ -133,6 +129,8 @@ def is_playing(scene):
 
 def eyes_open(scene):
     owner = scene.objects[UI_NAME]
+    if owner.get('blink_closed', False):
+        return False
     return owner.get('round_mode') != 'camera' or owner.get('camera_eyes_open', False)
 
 
@@ -289,6 +287,9 @@ class RoundUI(bge.types.KX_PythonComponent):
     args = OrderedDict([("Development shortcuts", False)])
 
     def start(self, args):
+        self.art = None
+        self.selection = 0
+        self.pointer = None
         self.scene = bge.logic.getCurrentScene()
         self.player = self.scene.objects[PLAYER_NAME]
         self.debug = args["Development shortcuts"]
@@ -303,12 +304,8 @@ class RoundUI(bge.types.KX_PythonComponent):
         self.audio = round_audio.RoundAudio(audio_path, bge.logic.getRealTime)
         self.volume_menu_open = False
         self.dragging_volume = False
-        saved_gs = bge.logic.globalDict.get('ghost_pursuit_speed', GHOST_SPEED_DEFAULT)
-        self.ghost_speed = round(max(GHOST_SPEED_MIN, min(GHOST_SPEED_MAX, float(saved_gs))), 1)
-        bge.logic.globalDict['ghost_pursuit_speed'] = self.ghost_speed
-        self.object['ghost_pursuit_speed'] = self.ghost_speed
-        self.ghost_speed_menu_open = False
-        self.dragging_ghost_speed = False
+        self._set_level(bge.logic.globalDict.get('delta_difficulty', 1))
+        self.difficulty_menu_open = False
         if hasattr(self.scene, 'onRemove'):
             self.scene.onRemove.append(self.close_camera)
             self.scene.onRemove.append(self.close_audio)
@@ -321,6 +318,8 @@ class RoundUI(bge.types.KX_PythonComponent):
         self._static_texture = None
         self._horror_buildup = None
         self._last_exam_wrong_t = None
+        self.blink = round_camera.Blink()
+        self.phone = Phone()
         self.displayed_phase = None
         retry = bge.logic.globalDict.pop(RETRY_KEY, False)
         self.object[PHASE] = PLAYING if retry else TITLE
@@ -392,6 +391,19 @@ class RoundUI(bge.types.KX_PythonComponent):
                 self.player.suspendPhysics()
                 escape_runtime.set_gameplay_paused(self.scene, True)
 
+        if self.object[PHASE] == PLAYING:
+            key = getattr(bge.events, 'BKEY', None)
+            simulated = key is not None and bge.logic.keyboard.inputs[key].active
+            tracked = self.camera is not None and self.camera.ready and (
+                self.camera.saw_closed or not self.camera.eyes_open)
+            minimum = DIFFICULTIES[self.level][2]
+            self.object['blink_closed'] = self.blink.pursuit(
+                bge.logic.getRealTime(), simulated, tracked, minimum)
+
+    def eyelid_amount(self):
+        measured = self.camera.eyelids if self.camera and self.camera.ready else 0.
+        return max(measured, self.blink.amount)
+
     def require_tracking_frame(self):
         """Hold a room return until the live daemon acknowledges a new frame."""
         if self.camera is not None:
@@ -414,6 +426,13 @@ class RoundUI(bge.types.KX_PythonComponent):
         if phase == self.displayed_phase:
             return
 
+        if phase in (SUCCESS, FAILURE):
+            self.result_index = 0
+            self.pointer = self.mouse_canvas_pos()
+        if phase != PLAYING:
+            self.phone.open = False
+            self.blink = round_camera.Blink()
+            self.object['blink_closed'] = False
         if phase in (ESCAPE_FADE, OUTRO, SUCCESS):
             self.close_camera()
         self.scene.active_camera = self.scene.objects[
@@ -426,7 +445,8 @@ class RoundUI(bge.types.KX_PythonComponent):
             self.player.suspendPhysics()
         reticle = self.scene.objects.get('Reticle_UI')
         if reticle is not None:
-            reticle.setVisible(playing, True)
+            visible = playing
+            reticle.setVisible(visible, True)
         escape_runtime.sync_handheld(self.scene, playing or phase == NEGOTIATE_APPROACH)
         bge.render.showMouse(phase in (TITLE, SUCCESS, FAILURE, EXAM_PAPER))
         self.displayed_phase = phase
@@ -438,37 +458,32 @@ class RoundUI(bge.types.KX_PythonComponent):
         if getattr(self, 'audio', None) is not None:
             self.audio.play_sfx('escape')
 
+    def reset_round(self):
+        self.phone = Phone()
+        escape_runtime.reset(self.scene)
+
     def activate(self, action):
         if action == 'volume_menu' and self.object[PHASE] == TITLE:
             self.audio.play_sfx('ui_click')
-            self.volume_menu_open = not self.volume_menu_open
+            self.volume_menu_open = True
+            self.volume_index = 0
+            self.pointer = self.mouse_canvas_pos()
             self.dragging_volume = False
-            self.ghost_speed_menu_open = False
-            self.dragging_ghost_speed = False
+            self.difficulty_menu_open = False
             return
-        if action == 'ghost_speed_menu' and self.object[PHASE] == TITLE:
+        if action == 'difficulty_menu' and self.object[PHASE] == TITLE:
             self.audio.play_sfx('ui_click')
-            self.ghost_speed_menu_open = not self.ghost_speed_menu_open
-            self.dragging_ghost_speed = False
+            self.difficulty_menu_open = True
+            self.pending_level = self.level
+            self.pointer = self.mouse_canvas_pos()
             self.volume_menu_open = False
             self.dragging_volume = False
             return
-        if action == 'gs_close':
+        if self.difficulty_menu_open and action in ('apply', 'cancel'):
+            if action == 'apply':
+                self._set_level(self.pending_level)
             self.audio.play_sfx('ui_click')
-            self.ghost_speed_menu_open = False
-            self.dragging_ghost_speed = False
-            return
-        if action == 'gs_down':
-            self._set_ghost_speed(self.ghost_speed - GHOST_SPEED_STEP)
-            self.audio.play_sfx('ui_click')
-            return
-        if action == 'gs_up':
-            self._set_ghost_speed(self.ghost_speed + GHOST_SPEED_STEP)
-            self.audio.play_sfx('ui_click')
-            return
-        if action == 'gs_reset':
-            self._set_ghost_speed(GHOST_SPEED_DEFAULT)
-            self.audio.play_sfx('ui_click')
+            self.difficulty_menu_open = False
             return
         if action == 'vol_close':
             self.audio.play_sfx('ui_click')
@@ -498,8 +513,7 @@ class RoundUI(bge.types.KX_PythonComponent):
             self.audio.play_sfx('ui_click')
             self.volume_menu_open = False
             self.dragging_volume = False
-            self.ghost_speed_menu_open = False
-            self.dragging_ghost_speed = False
+            self.difficulty_menu_open = False
             self.object['round_mode'] = action
             action = 'start'
         if action == "start":
@@ -541,13 +555,10 @@ class RoundUI(bge.types.KX_PythonComponent):
                 self.audio.play_sfx('ui_click')
             self.volume_menu_open = False
             self.dragging_volume = False
-            self.ghost_speed_menu_open = False
-            self.dragging_ghost_speed = False
-            escape_runtime.reset(self.scene)
+            self.difficulty_menu_open = False
+            self.reset_round()
             self.object['capture_started'] = 0.0
             self.object['escape_fade_started'] = 0.0
-            self.object['opening_stage'] = ''
-            self.object['opening_stage_started'] = 0.0
             self.object['dialog_opened_at'] = 0.0
             self.object['dialog_line_started'] = 0.0
             self._horror_buildup = None
@@ -581,13 +592,15 @@ class RoundUI(bge.types.KX_PythonComponent):
     def hovered_button(self, phase):
         x, y = self.mouse_canvas_pos()
         if phase == TITLE and self.volume_menu_open:
-            for action, (bx, by, bw, bh) in VOLUME_CONTROLS:
+            for action, (bx, by, bw, bh) in VOLUME_CONTROLS.items():
                 if bx <= x < bx + bw and by <= y < by + bh:
                     return action
-        if phase == TITLE and self.ghost_speed_menu_open:
-            for action, (bx, by, bw, bh) in GHOST_SPEED_CONTROLS:
+            return None
+        if phase == TITLE and self.difficulty_menu_open:
+            for action, (bx, by, bw, bh) in enumerate(DIFFICULTY_ROWS):
                 if bx <= x < bx + bw and by <= y < by + bh:
                     return action
+            return None
         for action, (bx, by, bw, bh) in BUTTONS[phase]:
             if bx <= x < bx + bw and by <= y < by + bh:
                 return action
@@ -599,15 +612,33 @@ class RoundUI(bge.types.KX_PythonComponent):
         self.audio.set_master_volume(ratio)
         self.sync_audio()
 
-    def _set_ghost_speed(self, speed):
-        self.ghost_speed = round(max(GHOST_SPEED_MIN, min(GHOST_SPEED_MAX, float(speed))), 1)
+    def _set_level(self, level):
+        self.level = level
+        self.difficulty_name, self.ghost_speed, _ = DIFFICULTIES[level]
+        bge.logic.globalDict['delta_difficulty'] = level
         bge.logic.globalDict['ghost_pursuit_speed'] = self.ghost_speed
         self.object['ghost_pursuit_speed'] = self.ghost_speed
 
-    def _set_ghost_speed_from_canvas_x(self, x):
-        sx, _sy, sw, _sh = GHOST_SPEED_SLIDER_RECT
-        ratio = max(0.0, min(1.0, (x - sx) / sw))
-        self._set_ghost_speed(GHOST_SPEED_MIN + ratio * (GHOST_SPEED_MAX - GHOST_SPEED_MIN))
+    def _difficulty_input(self, keys, mouse):
+        def pressed(name):
+            key = getattr(bge.events, name, None)
+            return key in keys and keys[key].activated
+
+        pointer = self.mouse_canvas_pos()
+        if mouse.activated or pointer != self.pointer:
+            self.pointer = pointer
+            hovered = self.hovered_button(TITLE)
+            if hovered is not None:
+                self.pending_level = hovered
+            if mouse.activated:
+                self.activate('cancel' if hovered is None else 'apply')
+                return
+        step = int(pressed('DOWNARROWKEY')) - int(pressed('UPARROWKEY'))
+        self.pending_level = (self.pending_level + step) % len(DIFFICULTIES)
+        if pressed('ENTERKEY'):
+            self.activate('apply')
+        elif pressed('BACKSPACEKEY'):
+            self.activate('cancel')
 
     def update(self):
         self._update_step()
@@ -655,8 +686,11 @@ class RoundUI(bge.types.KX_PythonComponent):
                 pause_duration = bge.logic.getRealTime() - self.pause_time
                 if self.resume_phase == CAPTURE:
                     self.object['capture_started'] += pause_duration
+                if self.resume_phase == OPENING_INTRO:
+                    for name in ('opening_stage_started', 'dialog_opened_at', 'dialog_line_started'):
+                        self.object[name] += pause_duration
                 self.object[PHASE] = self.resume_phase
-                escape_runtime.set_gameplay_paused(self.scene, False)
+                escape_runtime.set_gameplay_paused(self.scene, self.resume_phase == OPENING_INTRO)
             self.sync_phase()
             return
         if self.object[PHASE] == CAPTURE:
@@ -746,6 +780,10 @@ class RoundUI(bge.types.KX_PythonComponent):
                 self.activate('menu')
                 return
             escape_runtime.update(self.scene)
+            if self.object[PHASE] == PLAYING:
+                tab = getattr(bge.events, 'TABKEY', None)
+                toggle = tab is not None and keys[tab].activated
+                self.phone.update(escape_runtime.get_round().view(), bge.logic.getRealTime(), toggle)
             if self.debug:
                 if keys[bge.events.F6KEY].activated:
                     finish_round(self.scene, SUCCESS)
@@ -866,34 +904,56 @@ class RoundUI(bge.types.KX_PythonComponent):
             return
 
         left_mouse = bge.logic.mouse.inputs[bge.events.LEFTMOUSE]
+        if phase == TITLE and self.difficulty_menu_open:
+            self._difficulty_input(keys, left_mouse)
+            return
+
+        def pressed(name):
+            key = getattr(bge.events, name, None)
+            return key in keys and keys[key].activated
+
+        direction = int(pressed('DOWNARROWKEY')) - int(pressed('UPARROWKEY'))
+        pointer = self.mouse_canvas_pos()
+        moved = pointer != self.pointer
+        self.pointer = pointer
+        hover = self.hovered_button(phase)
         if phase == TITLE and self.volume_menu_open:
+            if pressed('BACKSPACEKEY'):
+                self.activate('vol_close')
+                return
+            if moved and hover in VOLUME_ROWS:
+                self.volume_index = VOLUME_ROWS.index(hover)
+            self.volume_index = (self.volume_index + direction) % len(VOLUME_ROWS)
+            if left_mouse.activated:
+                self.dragging_volume = hover == 'vol_slider'
+                if hover and not self.dragging_volume:
+                    self.activate(hover)
             if self.dragging_volume:
-                if left_mouse.active:
-                    x, _y = self.mouse_canvas_pos()
-                    self._set_volume_from_canvas_x(x)
-                    return
-                self.dragging_volume = False
-        if phase == TITLE and self.ghost_speed_menu_open:
-            if self.dragging_ghost_speed:
-                if left_mouse.active:
-                    x, _y = self.mouse_canvas_pos()
-                    self._set_ghost_speed_from_canvas_x(x)
-                    return
-                self.dragging_ghost_speed = False
-        if keys[bge.events.ENTERKEY].activated:
-            self.activate(BUTTONS[phase][0][0])
-        elif left_mouse.activated:
-            action = self.hovered_button(phase)
-            if action == 'vol_slider':
-                self.dragging_volume = True
-                x, _y = self.mouse_canvas_pos()
-                self._set_volume_from_canvas_x(x)
-            elif action == 'gs_slider':
-                self.dragging_ghost_speed = True
-                x, _y = self.mouse_canvas_pos()
-                self._set_ghost_speed_from_canvas_x(x)
-            elif action:
-                self.activate(action)
+                if left_mouse.active or left_mouse.activated:
+                    self._set_volume_from_canvas_x(pointer[0])
+                else:
+                    self.dragging_volume = False
+            elif pressed('LEFTARROWKEY'):
+                self.activate('vol_down')
+            elif pressed('RIGHTARROWKEY'):
+                self.activate('vol_up')
+            elif pressed('ENTERKEY'):
+                self.activate(VOLUME_ROWS[self.volume_index])
+            return
+
+        rows = BUTTONS[phase]
+        index = self.selection if phase == TITLE else self.result_index
+        if moved and hover:
+            index = next(i for i, row in enumerate(rows) if row[0] == hover)
+        index = (index + direction) % len(rows)
+        if phase == TITLE:
+            self.selection = index
+        else:
+            self.result_index = index
+        if pressed('ENTERKEY'):
+            self.activate(rows[index][0])
+        elif left_mouse.activated and hover:
+            self.activate(hover)
 
     def vertices(self, rect):
         width, height, scale, left, top = self.canvas()
@@ -907,19 +967,6 @@ class RoundUI(bge.types.KX_PythonComponent):
         shader.bind()
         shader.uniform_float("color", color)
         self.batch(shader, "TRI_STRIP", {"pos": self.vertices(rect)}).draw(shader)
-
-    def label(self, name, center_x, center_y, height):
-        shader = self.shaders[1]
-        row = LABELS.index(name)
-        v0, v1 = 1 - row / len(LABELS), 1 - (row + 1) / len(LABELS)
-        width = height * 640 / 112
-        rect = (center_x - width / 2, center_y - height / 2, width, height)
-        shader.bind()
-        shader.uniform_sampler("image", self.texture)
-        self.batch(
-            shader, "TRI_STRIP",
-            {"pos": self.vertices(rect), "texCoord": ((0, v0), (0, v1), (1, v0), (1, v1))},
-        ).draw(shader)
 
     def _in_rect(self, x, y, rect):
         rx, ry, rw, rh = rect
@@ -979,15 +1026,17 @@ class RoundUI(bge.types.KX_PythonComponent):
         gpu.state.blend_set("ALPHA")
 
     def _draw_dialog_box(self, speaker, line, show_prompt=False, elapsed=None):
-        font = self._ui_font()
+        font = self.art.font
         shown = typewriter_text(line, elapsed) if elapsed is not None else line
-        self.rectangle((138, 522, 1004, 154), (0.50, 0.62, 0.74, 0.72))
-        self.rectangle((140, 524, 1000, 150), (0.03, 0.04, 0.06, 0.90))
-        if speaker:
-            self.text(speaker, 176, 560, 22, font, color=(0.95, 0.82, 0.45, 1.0))
-        self.text(shown, 176, 610, 28, font, color=(0.95, 0.96, 0.98, 1.0))
+        import field_hud
+        for i in range(24):
+            self.rectangle((-4096, 480+i*10, 9472, 10), (.005,.008,.009,.72*i/23))
+        self._draw_centered_text(speaker, 640, 558, 20, self.art.display, field_hud.RUST)
+        size = min(28, 1090/max(len(line),1))
+        self._draw_centered_text(shown, 641, 610, size, font, field_hud.INK)
+        self._draw_centered_text(shown, 640, 608, size, font, field_hud.BONE)
         if show_prompt and shown == line:
-            self.text('left click', 1030, 654, 17, font, color=(0.74, 0.78, 0.84, 0.92))
+            self._draw_centered_text('左鍵繼續', 640, 661, 17, font, field_hud.SMOKE)
 
     def item_texture(self, item_id):
         if item_id in self.item_textures:
@@ -1066,6 +1115,10 @@ class RoundUI(bge.types.KX_PythonComponent):
         from gpu_extras.batch import batch_for_shader
         from mathutils import Matrix
 
+        if self.art is None:
+            from story_art import StoryArt
+            self.art = StoryArt()
+            self.art.load()
         if self.shaders is None:
             try:
                 img_color_shader = gpu.shader.from_builtin("IMAGE_COLOR")
@@ -1076,7 +1129,6 @@ class RoundUI(bge.types.KX_PythonComponent):
                 gpu.shader.from_builtin("IMAGE"),
                 img_color_shader,
             )
-            self.texture = gpu.texture.from_image(bpy.data.images["Delta UI Labels"])
             self.batch = batch_for_shader
 
         blend = gpu.state.blend_get()
@@ -1088,6 +1140,10 @@ class RoundUI(bge.types.KX_PythonComponent):
                 gpu.matrix.load_identity()
                 gpu.matrix.load_projection_matrix(Matrix.Identity(4))
                 self.draw_screen(self.object[PHASE])
+                amount = self.eyelid_amount() if self.object[PHASE] == PLAYING else 0.
+                if amount:
+                    import field_hud
+                    field_hud.draw_eyelids(self, amount)
         finally:
             gpu.state.depth_test_set(depth)
             gpu.state.blend_set(blend)
@@ -1109,11 +1165,24 @@ class RoundUI(bge.types.KX_PythonComponent):
         gpu.state.blend_set("ALPHA")
 
     def draw_screen(self, phase):
+        if phase == TITLE:
+            if self.difficulty_menu_open:
+                self.art.draw(lambda: self.art.difficulty(self, DIFFICULTIES, DIFFICULTY_ROWS))
+                return
+            if self.volume_menu_open:
+                hover = self.hovered_button(TITLE)
+                active = hover if hover in ('vol_down', 'vol_up') else VOLUME_ROWS[self.volume_index]
+                self.art.draw(lambda: self.art.volume(self, VOLUME_CONTROLS, active))
+                return
+            rows = BUTTONS[TITLE]
+            self.art.draw(lambda: self.art.title(self, rows, rows[self.selection][0]))
+            return
         if phase in (WAITING, CAMERA_FAULT):
-            self.rectangle((-4096, -4096, 9472, 8912), (0, 0, 0, .9))
-            self.text('Camera fault. R: reconnect | M: menu' if phase == CAMERA_FAULT
-                      else 'Camera: waiting for a new tracking frame. M: menu', 80, 330)
-            self.text(self.object.get('camera_error', ''), 80, 370, 18)
+            if phase == CAMERA_FAULT:
+                title, actions = '攝影機連線中斷', '[ R ]  重新連線      [ M ]  回主選單'
+            else:
+                title, actions = '正在連接攝影機…', '[ M ]  回主選單'
+            self.art.draw(lambda: self.art.notice(self, title, actions))
             return
         if phase == CAPTURE:
             return
@@ -1123,27 +1192,20 @@ class RoundUI(bge.types.KX_PythonComponent):
             alpha = progress * progress * (3.0 - 2.0 * progress)
             self.rectangle((-4096, -4096, 9472, 8912), (0, 0, 0, alpha))
             return
-        if phase == OUTRO:
-            if self.movie is not None:
-                for border in ((-4096, -4096, 4096, 9472), (1280, -4096, 4096, 9472),
-                               (0, -4096, 1280, 4096), (0, 720, 1280, 4096)):
-                    self.rectangle(border, (0, 0, 0, 1))
-                self.rectangle((400, 658, 480, 42), (0, 0, 0, 0.65))
-                self.text('Hold SPACE to skip', 516, 687)
-            else:
-                self.rectangle((-4096, -4096, 9472, 8912), (0, 0, 0, 1))
-            return
-        if phase == INTRO:
-            if self.intro_error:
-                self.rectangle((-4096, -4096, 9472, 8912), (0, 0, 0, 1))
-                self.text('Opening playback failed. Press Enter to return to menu.', 80, 330)
-                self.text(self.intro_error, 80, 370, 16)
+        if phase in (INTRO, OUTRO):
+            if phase == INTRO and self.intro_error:
+                self.art.draw(lambda: self.art.notice(self, '開場影片無法播放', '[ Enter ]  回主選單'))
             elif self.movie is not None:
                 for border in ((-4096, -4096, 4096, 9472), (1280, -4096, 4096, 9472),
                                (0, -4096, 1280, 4096), (0, 720, 1280, 4096)):
                     self.rectangle(border, (0, 0, 0, 1))
-                self.rectangle((400, 658, 480, 42), (0, 0, 0, 0.65))
-                self.text('Hold SPACE to skip', 516, 687)
+                self._draw_centered_text('長按空白鍵跳過', 1111, 667, 18, self.art.font, (.01,.01,.01,1))
+                self._draw_centered_text('長按空白鍵跳過', 1110, 665, 18, self.art.font)
+                if self.movie.held_since is not None:
+                    held = bge.logic.getRealTime() - self.movie.held_since
+                    self.rectangle((1046, 674, 128*min(1., held/intro.HOLD_TO_SKIP), 2), (1.,.32,.22,1))
+            else:
+                self.rectangle((-4096, -4096, 9472, 8912), (0, 0, 0, 1))
             return
         if phase == OPENING_INTRO:
             now = bge.logic.getRealTime()
@@ -1182,8 +1244,8 @@ class RoundUI(bge.types.KX_PythonComponent):
                 self._draw_dialog_box('你', '（答案好像...不是這個）', show_prompt=False, elapsed=elapsed)
             return
         if phase == EXAM_PAPER:
-            font = self._ui_font()
-            self.rectangle((-4096, -4096, 9472, 8912), (0.01, 0.015, 0.02, 0.80))
+            import field_hud
+            self.rectangle((-4096, -4096, 9472, 8912), (.008,.01,.012,.86))
             tex = self.exam_texture()
             if tex is not None:
                 self.image(tex, EXAM_RECT)
@@ -1191,57 +1253,17 @@ class RoundUI(bge.types.KX_PythonComponent):
             for rect in (EXAM_YES_RECT, EXAM_NO_RECT):
                 if self._in_rect(mx, my, rect):
                     rx, ry, rw, rh = rect
-                    self.rectangle((rx - 3, ry - 3, rw + 6, rh + 6), (0.85, 0.62, 0.22, 0.28))
-            close_col = (0.28, 0.34, 0.38, 0.96) if self._in_rect(mx, my, EXAM_CLOSE_RECT) else (0.14, 0.18, 0.22, 0.92)
-            self.rectangle(EXAM_CLOSE_RECT, close_col)
-            self._draw_centered_text('關閉考卷 (Q / 右鍵)', 640, 697, 19, font)
+                    self.rectangle(rect, (.54,.05,.025,.18))
+                    self.rectangle((rx, ry+rh, rw, 3), (.52,.045,.02,1))
+                    self.image(self.art.textures['marker'], (rx+8, ry+rh/2-7, 24, 14))
+            if self._in_rect(mx, my, EXAM_CLOSE_RECT):
+                self.image(self.art.textures['smear'], EXAM_CLOSE_RECT)
+            self._draw_centered_text('關閉  [ Q / 右鍵 ]', 640, 697, 18, self.art.font, field_hud.BONE)
             return
-
-        # Overscan the reference canvas so the dimmer also covers wide windows.
-        self.rectangle((-4096, -4096, 9472, 8912), (0.016, 0.023, 0.031, 0.71))
-        if phase == TITLE:
-            self.rectangle((112, 241, 54, 4), (0.67, 0.29, 0.19, 1))
-            self.label("title", 237, 311, 116)
-        elif phase == SUCCESS and escape_runtime.get_round().view().ending == 'exam':
-            font = self._ui_font()
-            self.rectangle((580, 212, 120, 4), (0.30, 0.78, 0.65, 1))
-            self._draw_centered_text('結局二：權限撤銷', 640, 290, 52, font, color=(0.96, 0.97, 0.96, 1.0))
-            self._draw_centered_text(
-                '你通過了實驗室權限驗證並撤銷了會長權限，在沒有追擊的情況下安全離開了台達館。',
-                640, 348, 22, font, color=(0.82, 0.90, 0.88, 1.0),
-            )
-        else:
-            accent = (0.30, 0.68, 0.58, 1) if phase == SUCCESS else (0.67, 0.29, 0.19, 1)
-            self.rectangle((612, 242, 56, 4), accent)
-            self.label(phase, 640, 311, 102)
-
-        hovered = self.hovered_button(phase)
-        for index, (action, rect) in enumerate(BUTTONS[phase]):
-            x, y, width, height = rect
-            color = (0.38, 0.18, 0.14, 1) if index == 0 else (0.14, 0.18, 0.20, 1)
-            if action == 'volume_menu' and self.volume_menu_open:
-                color = (0.24, 0.30, 0.34, 1)
-            elif action == 'ghost_speed_menu' and self.ghost_speed_menu_open:
-                color = (0.24, 0.30, 0.34, 1)
-            if action == hovered:
-                color = tuple(channel + 0.12 for channel in color[:3]) + (1,)
-            self.rectangle(rect, color)
-            if action in ('crosshair', 'camera', 'volume_menu', 'ghost_speed_menu'):
-                font = self._ui_font()
-                if action == 'volume_menu':
-                    vol_text = '靜音' if self.audio.muted else f'{int(round(self.audio.master_volume * 100))}%'
-                    self.text(f'音量設定：{vol_text}', x + 35, y + 36, 25, font)
-                elif action == 'ghost_speed_menu':
-                    self.text(f'會長速度：{self.ghost_speed:.1f} m/s', x + 35, y + 36, 25, font)
-                else:
-                    self.text('攝影機模式開始' if action == 'camera' else '純準心模式開始', x + 35, y + 40, 28, font)
-            else:
-                self.label(action, x + width / 2, y + height / 2, 37)
-
-        if phase == TITLE and self.volume_menu_open:
-            self._draw_volume_panel(hovered)
-        elif phase == TITLE and self.ghost_speed_menu_open:
-            self._draw_ghost_speed_panel(hovered)
+        if phase in (SUCCESS, FAILURE):
+            outcome = 'failure' if phase == FAILURE else escape_runtime.get_round().view().ending
+            rows = BUTTONS[phase]
+            self.art.draw(lambda: self.art.result(self, outcome, rows, rows[self.result_index][0]))
 
     def _ui_font(self):
         import blf
@@ -1249,73 +1271,3 @@ class RoundUI(bge.types.KX_PythonComponent):
             path = self.object.get('escape_font', '')
             self.mode_font = blf.load(bge.logic.expandPath(path)) if path else 0
         return self.mode_font
-
-    def _draw_volume_panel(self, hovered):
-        font = self._ui_font()
-        px, py, pw, ph = VOLUME_PANEL_RECT
-        self.rectangle((px - 2, py - 2, pw + 4, ph + 4), (0.67, 0.29, 0.19, 0.75))
-        self.rectangle(VOLUME_PANEL_RECT, (0.05, 0.07, 0.09, 0.94))
-        pct = int(round(self.audio.master_volume * 100))
-        status_txt = f'主音量：{pct}%（已靜音）' if self.audio.muted else f'主音量：{pct}%'
-        self.text('音量調節', px + 26, py + 38, 26, font)
-        self.text(status_txt, px + 26, py + 70, 20, font)
-
-        sx, sy, sw, sh = VOLUME_SLIDER_RECT
-        self.rectangle((sx, sy + 8, sw, sh - 16), (0.18, 0.21, 0.24, 1.0))
-        fill_w = max(0, sw * self.audio.effective_volume)
-        if fill_w > 0:
-            self.rectangle((sx, sy + 8, fill_w, sh - 16), (0.76, 0.34, 0.20, 1.0))
-        knob_x = sx + sw * self.audio.effective_volume - 7
-        self.rectangle((knob_x, sy + 1, 14, sh - 2), (0.94, 0.92, 0.88, 1.0))
-
-        labels = {
-            'vol_close': ('×', 9, 23, 22),
-            'vol_down': ('-10%', 14, 29, 20),
-            'vol_up': ('+10%', 12, 29, 20),
-            'vol_mute': ('取消靜音' if self.audio.muted else '靜音', 18 if self.audio.muted else 36, 29, 20),
-            'vol_test': ('試聽', 14, 29, 20),
-        }
-        for action, rect in VOLUME_CONTROLS:
-            if action == 'vol_slider':
-                continue
-            bx, by, bw, bh = rect
-            base = (0.36, 0.16, 0.14, 1.0) if (action == 'vol_mute' and self.audio.muted) else (0.15, 0.19, 0.22, 1.0)
-            if action == hovered:
-                base = tuple(c + 0.12 for c in base[:3]) + (1.0,)
-            self.rectangle(rect, base)
-            txt, ox, oy, sz = labels[action]
-            self.text(txt, bx + ox, by + oy, sz, font)
-
-    def _draw_ghost_speed_panel(self, hovered):
-        font = self._ui_font()
-        px, py, pw, ph = GHOST_SPEED_PANEL_RECT
-        self.rectangle((px - 2, py - 2, pw + 4, ph + 4), (0.67, 0.29, 0.19, 0.75))
-        self.rectangle(GHOST_SPEED_PANEL_RECT, (0.05, 0.07, 0.09, 0.94))
-        self.text('會長移動速度', px + 26, py + 38, 26, font)
-        self.text(f'目前速度：{self.ghost_speed:.1f} m/s（走路 2.5 / 跑步 5.0）', px + 26, py + 70, 18, font)
-
-        sx, sy, sw, sh = GHOST_SPEED_SLIDER_RECT
-        ratio = max(0.0, min(1.0, (self.ghost_speed - GHOST_SPEED_MIN) / (GHOST_SPEED_MAX - GHOST_SPEED_MIN)))
-        self.rectangle((sx, sy + 8, sw, sh - 16), (0.18, 0.21, 0.24, 1.0))
-        fill_w = max(0, sw * ratio)
-        if fill_w > 0:
-            self.rectangle((sx, sy + 8, fill_w, sh - 16), (0.76, 0.34, 0.20, 1.0))
-        knob_x = sx + sw * ratio - 7
-        self.rectangle((knob_x, sy + 1, 14, sh - 2), (0.94, 0.92, 0.88, 1.0))
-
-        labels = {
-            'gs_close': ('×', 9, 23, 22),
-            'gs_down': ('-0.5', 22, 29, 20),
-            'gs_up': ('+0.5', 20, 29, 20),
-            'gs_reset': (f'恢復預設 ({GHOST_SPEED_DEFAULT:.1f})', 14, 29, 19),
-        }
-        for action, rect in GHOST_SPEED_CONTROLS:
-            if action == 'gs_slider':
-                continue
-            bx, by, bw, bh = rect
-            base = (0.15, 0.19, 0.22, 1.0)
-            if action == hovered:
-                base = tuple(c + 0.12 for c in base[:3]) + (1.0,)
-            self.rectangle(rect, base)
-            txt, ox, oy, sz = labels[action]
-            self.text(txt, bx + ox, by + oy, sz, font)

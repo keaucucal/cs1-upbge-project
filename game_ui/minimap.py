@@ -9,9 +9,9 @@ MAP_MIN_Y = -63.3
 MAP_MAX_Y = -8.3
 MAP_SPAN = MAP_MAX_X - MAP_MIN_X  # 55.0 m
 
-# Top-left HUD placement in 1280 x 720 reference canvas coordinates
-MINIMAP_FRAME_RECT = (14, 14, 196, 196)
-MINIMAP_RECT = (16, 16, 192, 192)
+# Upper-left HUD placement in 1280 x 720 reference canvas coordinates
+MINIMAP_FRAME_RECT = (44, 40, 196, 196)
+MINIMAP_RECT = (46, 42, 192, 192)
 
 # 1F Points of Interest: (id, label, (wx, wy), unlocked_rgba)
 # All markers start as dim dark red (1.4x brighter than v12's dim dark red),
@@ -406,7 +406,7 @@ def _draw_static_interference(ui, noise_level, now_t):
 
 
 def draw_minimap(ui, view):
-    """Render the top-left 1F tactical minimap, POIs with inline labels, player direction arrow, and stepped static."""
+    """Render the HUD 1F tactical minimap, POIs with inline labels, player direction arrow, and stepped static."""
     import bge
     import gpu
     gpu.state.blend_set("ALPHA")
@@ -421,7 +421,7 @@ def draw_minimap(ui, view):
 
     # Translucent thin border (4 edge strips) + light translucent backdrop
     fx, fy, fw, fh = MINIMAP_FRAME_RECT
-    border_col = (0.52, 0.56, 0.62, 0.50)
+    border_col = (0.72, 0.66, 0.56, 0.34)
     ui.rectangle((fx, fy, fw, 2), border_col)
     ui.rectangle((fx, fy + fh - 2, fw, 2), border_col)
     ui.rectangle((fx, fy + 2, 2, fh - 4), border_col)

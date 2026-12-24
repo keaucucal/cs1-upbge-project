@@ -5,7 +5,7 @@
 架構決策參見 docs/adr/0003-sidecar-webcam-eye-tracking-via-udp.md：
 - 與 UPBGE 0.50 主行程完全隔離，避免拖慢遊戲幀率或與 OpenGL 衝突，並確保按 Esc 後即時釋放攝影機。
 - 使用 MediaPipe Face Landmarker 輸出之 eyeBlinkLeft / eyeBlinkRight (0.0 全開 ~ 1.0 全閉)：
-  * 雙眼同時 >= threshold (預設 0.45) 連續 >= 0.10 秒 -> 閉眼 (eyes_open = False)
+  * 雙眼同時 >= threshold (預設 0.45) 首個取樣即觸發 -> 閉眼 (eyes_open = False)
   * 任一眼睜開 (< threshold) -> 立即恢復睜眼 (eyes_open = True)
   * 連續偵測不到人臉 >= 0.50 秒 -> 視為閉眼 (防遮鏡頭作弊兼防短暫歪頭誤殺)
 - UDP 通訊 (127.0.0.1)：
@@ -30,7 +30,7 @@ os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
 
 class EyeState:
     """Interpret real camera samples with continuous closed-eye/no-face durations."""
-    def __init__(self, threshold=.45, close_debounce=.10, no_face_grace=.50):
+    def __init__(self, threshold=.45, close_debounce=0.0, no_face_grace=.50):
         self.threshold = threshold
         self.close_debounce = close_debounce
         self.no_face_grace = no_face_grace
@@ -148,7 +148,7 @@ def main():
     parser.add_argument("--parent-pid", type=int, default=0)
     parser.add_argument("--camera", type=int, default=0)
     parser.add_argument("--threshold", type=float, default=0.45)
-    parser.add_argument("--close-debounce", type=float, default=0.10)
+    parser.add_argument("--close-debounce", type=float, default=0.0)
     parser.add_argument("--no-face-grace", type=float, default=0.50)
     parser.add_argument("--heartbeat-timeout", type=float, default=8.0)
     parser.add_argument("--preview", action="store_true")
@@ -341,6 +341,7 @@ def main():
                 time.sleep(0.015)
                 continue
 
+            now_mono = time.monotonic()
             if frame.shape[1] > 320:
                 frame = cv2.resize(frame, (320, 240))
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
@@ -397,8 +398,6 @@ def main():
                 cv2.destroyAllWindows()
                 window_created = False
 
-            # 穩定維持約 30 FPS 節省 CPU 給 UPBGE 遊戲引擎
-            time.sleep(0.005)
     finally:
         if detector is not None:
             try:

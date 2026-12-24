@@ -283,7 +283,7 @@ class RoundAudio:
             bgm_scale = BGM_DUCK_BY_ROOM.get(room, 1.0)
         elif phase == 'negotiate_approach':
             bgm_scale = 0.65
-        elif phase in ('exam_paper', 'dialog', 'negotiate_fade', 'opening_intro'):
+        elif phase in ('exam_paper', 'dialog', 'negotiate_fade', 'opening_intro', 'prologue'):
             bgm_scale = BGM_DUCK_BY_ROOM.get(room, 0.5) * 0.65
         else:
             bgm_scale = 0.0
@@ -305,7 +305,7 @@ class RoundAudio:
             self.noise_handle = None
 
         # 3. Brisk player footsteps while walking/sprinting on ground during active play
-        p_foot = bool(phase == 'playing' and player_moving)
+        p_foot = bool(phase in ('playing', 'prologue') and player_moving)
         self._last_player_moving = p_foot
         if p_foot:
             self.player_foot_handle = self._ensure_loop(self.player_foot_handle, 'player_foot', eff)

@@ -9,6 +9,60 @@ import time
 import uuid
 
 
+# MediaPipe scores are estimates. Leave a dead zone for resting eyes.
+OPEN_SCORE = .10
+SHUT_SCORE = .90
+
+
+def eyelid_amount(packet):
+    """Use the more open eye so a wink leaves the view unobstructed."""
+    if packet.get('face_detected') is not True:
+        return 0.
+    scores = packet.get('blink_l'), packet.get('blink_r')
+    if not all(type(s) in (float, int) and 0 <= s <= 1 for s in scores):
+        return 0.
+    return max(0., min(1., (min(scores) - OPEN_SCORE) / (SHUT_SCORE - OPEN_SCORE)))
+
+
+class Blink:
+    """Timed eyelids for B only. Camera eyelids follow the latest sample."""
+    MIN_CLOSED = .16
+    CLOSE_TIME = .065
+    OPEN_TIME = .14
+
+    def __init__(self):
+        self.start = self.release = None
+        self.amount = 0.
+        self.pursuit_until = float('-inf')
+        self.was_closed = False
+
+    def pursuit(self, now, simulated, tracked, minimum):
+        # One window per closing edge. The eye animation has its own clock.
+        closed = simulated or tracked
+        if closed and not self.was_closed:
+            self.pursuit_until = now + minimum
+        self.was_closed = closed
+        self.update(now, simulated)
+        return closed or now < self.pursuit_until
+
+    def update(self, now, closed):
+        if closed and (self.start is None or self.release is not None):
+            self.start = now - self.amount * self.CLOSE_TIME
+            self.until = now + self.MIN_CLOSED
+            self.release = None
+        if self.start is None:
+            return False
+        if closed or now < self.until:
+            self.amount = min(1., (now - self.start) / self.CLOSE_TIME)
+            return True
+        if self.release is None:
+            self.release = now
+        self.amount = max(0., 1. - (now - self.release) / self.OPEN_TIME)
+        if not self.amount:
+            self.start = None
+        return False
+
+
 class Camera:
     """A current-session, processed frame is required before gameplay resumes."""
     def __init__(self, script, clock=time.monotonic):
@@ -17,6 +71,8 @@ class Camera:
         self.barrier = uuid.uuid4().hex
         self.ready = False
         self.eyes_open = False
+        self.eyelids = 0.
+        self.saw_closed = False
         self.error = ''
         self.sequence = -1
         self.started = clock()
@@ -64,6 +120,7 @@ class Camera:
         self.send('ping')
 
     def poll(self):
+        self.saw_closed = False
         if self.error or self.closed:
             return
         now = self.clock()
@@ -93,6 +150,9 @@ class Camera:
                         or type(packet.get('eyes_open')) is not bool):
                     continue
                 self.eyes_open = packet['eyes_open']
+                self.eyelids = eyelid_amount(packet)
+                # A later open packet in the same drain must not erase a blink.
+                self.saw_closed |= not self.eyes_open
                 self.ready = True
                 self.last_frame = now
             except (ValueError, UnicodeError, TypeError):

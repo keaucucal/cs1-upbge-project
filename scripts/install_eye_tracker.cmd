@@ -25,7 +25,7 @@ if errorlevel 1 goto failed
 ".eye_venv\Scripts\python.exe" "scripts\camera_preflight.py"
 if errorlevel 1 goto failed
 echo [SUCCESS] Dependencies and packaged assets checked; physical webcam is NOT yet tested.
-echo Open artifacts\ghost-escape.blend in UPBGE 0.50 and press P.
+echo Open artifacts\v15-story.blend in UPBGE 0.50 and press P.
 echo Explicitly select camera mode. Fault: R reconnect, M menu. No automatic fallback.
 echo Keep artifacts\camera-environment.json and camera-packages.txt for acceptance.
 pause

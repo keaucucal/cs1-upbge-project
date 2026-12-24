@@ -137,6 +137,20 @@ class RoundAudioTests(unittest.TestCase):
         self.assertAlmostEqual(self.audio.bgm_handle.volume, 0.65 * eff, places=3)
         self.assertIsNone(self.audio.noise_handle)
 
+    def test_encounter_keeps_audio_continuous(self):
+        self.audio.sync_state('prologue', 'delta', player_moving=True)
+        music = self.audio.bgm_handle
+        self.assertIsNotNone(music)
+        self.assertIsNotNone(self.audio.player_foot_handle)
+        self.audio.sync_state('opening_intro', 'delta')
+        self.assertIsNone(self.audio.player_foot_handle)
+        self.assertIs(self.audio.bgm_handle, music)
+        self.audio.sync_state('prologue', 'delta', player_moving=True)
+        steps = self.audio.player_foot_handle
+        self.audio.sync_state('playing', 'delta', player_moving=True)
+        self.assertIs(self.audio.player_foot_handle, steps)
+        self.assertIs(self.audio.bgm_handle, music)
+
     def test_player_and_ghost_footsteps_follow_movement_and_distance(self):
         eff = self.audio.effective_volume
         # Standing still -> no footsteps

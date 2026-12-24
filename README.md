@@ -1,3 +1,11 @@
+# Delta Nightmare · v15 恐怖序章驗收版
+
+[下載完整試玩包](https://github.com/keaucucal/cs1-upbge-project/releases/download/v15-story-preview.1/Delta-Nightmare-v15-story-PLAY.zip) · [試玩說明](./試玩說明.md)
+
+請完整解壓縮，用 UPBGE 0.50 開啟 `artifacts/v15-story.blend`，在 3D 視窗按 Z 選 Rendered，再按 P。分支保留開發原始碼，場景及開場影片在上方試玩包內。以下為原整合版文件。
+
+---
+
 ## 新整合入口（#8／#9）
 
 以 `鬼_動補_1119.blend` 為來源，使用 `game_ui/build_ghost_scene.py` 另存新副本。建置、診斷與目前驗收界線見 [#9 入口驗證](docs/validation/ticket-9-entry.md)。選單明確選擇「純準心模式開始」，保留開場、WASD／滑鼠／跳躍與空心圓直視結凍，`M` 回選單；此切片的捕獲與攝影機仍待後續票。下方舊逃脫分支建置說明只供歷史查閱。
