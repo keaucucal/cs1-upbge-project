@@ -1,0 +1,26 @@
+[
+  {
+    "check": "passive_wait_near_door_does_not_enter_and_no_key_explains_gate"
+  },
+  {
+    "check": "key_retained_and_real_panel_powers_indicator_in_safe_room",
+    "player_z": 0.7400000095367432
+  },
+  {
+    "check": "power_return_keeps_progress_ghost_and_correct_floor",
+    "player_z": 3.9717636108398438
+  },
+  {
+    "check": "repeated_power_return_gets_two_seconds_then_capture",
+    "elapsed": 2.039005792
+  },
+  {
+    "check": "capture_retry_resets_power_unlock_inventory_and_indicator"
+  },
+  {
+    "check": "powered_partial_round_menu_resets_and_replays_intro"
+  },
+  {
+    "check": "done"
+  }
+]

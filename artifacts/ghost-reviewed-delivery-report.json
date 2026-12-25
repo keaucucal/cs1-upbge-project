@@ -1,0 +1,37 @@
+{
+  "source_commit": "9d79288d9615dce146bd858170526a57c727a80a",
+  "review_fix_commits": [
+    "5597ca5",
+    "9d79288"
+  ],
+  "archive": {
+    "path": "artifacts/ghost-escape-play-reviewed-final.zip",
+    "bytes": 171178686,
+    "sha256": "61a666925e4d78b160747807f1ee0d08461daeaf103d5ec61ab916c4cffc5c1f"
+  },
+  "scene": {
+    "path": "artifacts/ghost-escape-reviewed-final.blend",
+    "bytes": 109008960,
+    "sha256": "455255a50d64fa208c0276674feedf2d18c2cd771550f86cbe489240f5ebee25"
+  },
+  "package_folder": "artifacts/ghost-escape-play-reviewed-final",
+  "packaged_files": 53,
+  "source_scene_sha256": "17e313a11458f2c8365bbee366d680000d3eca4449086db12d3ce2ddd4020c8b",
+  "engine": "5.0.1",
+  "unit_tests": {
+    "gameplay": 14,
+    "boundary_eye_delivery": 23,
+    "total": 37
+  },
+  "native_final_camera_recovery": "PASSED_SIMULATION_ONLY",
+  "native_final_extracted_audit": "PACKAGED_SCENE_AUDIT_PASSED",
+  "native_final_extracted_entry": "PASSED_FAST_MODE_CHEST_AND_HEAD_GAZE",
+  "native_prior_review_copy_quest_capture": "PASSED; final guard changes UI fault dispatch only; see ticket-16-reviewed-delivery.md",
+  "focused_review_revalidation": {
+    "standards": "P3 resolved; no hard violations",
+    "spec": "P1/P2 and follow-on UI sync guard revalidated; no new findings"
+  },
+  "windows_human_acceptance": "PENDING",
+  "physical_webcam_test": "NOT RUN",
+  "initial_head_fixture_instability": "Original once-unreproduced failure retained in ticket-16-delivery.md"
+}

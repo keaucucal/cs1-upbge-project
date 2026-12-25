@@ -2,6 +2,7 @@
 *.blend
 *.blend[0-9]*
 *.mov
+!/assets/escape.mov
 __pycache__/
 *.py[cod]
 .env
@@ -10,6 +11,21 @@ __pycache__/
 .scratch/
 .eye_venv/
 
+/3D場景/**/*.blend
+/3D場景/**/*.fbx
+/3D場景/**/*.glb
+/3D場景/**/*.mp4
+
+# Reproducible downloaded opening movie (scripts/fetch_opening.py).
+/assets/*.mp4
+/assets/*.download
 !/3d建模/*.blend
 /3d建模/台達場景.blend
 !/鬼_動補_*.blend
+
+/upbge-0.50-windows-x64/
+Thumbs.db
+
+# Reproducible PLAY staging directories and archives.
+/artifacts/ghost-escape-play*/
+/artifacts/ghost-escape-play*.zip

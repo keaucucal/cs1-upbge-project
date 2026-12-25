@@ -1,0 +1,93 @@
+[
+  {
+    "check": "both_exterior_seals_block_native_physics_rays"
+  },
+  {
+    "check": "locked_exit_and_all_three_lab_missing_condition_combinations"
+  },
+  {
+    "check": "safe_lab_real_usb_and_computer_change_inventory_world_and_objective"
+  },
+  {
+    "check": "lab_return_retains_socket_and_open_door_designated_exit_locks_success",
+    "player_z": 3.9717636108398438
+  },
+  {
+    "check": "success_menu_new_round_restores_lab_and_usb"
+  },
+  {
+    "check": "capture_beats_unlocked_designated_exit"
+  },
+  {
+    "check": "capture_retry_restores_lab_and_usb_and_skips_intro"
+  },
+  {
+    "check": "ghost_descends_stairs_and_pursues_to_basement_capture",
+    "seconds": 8.185764625000001,
+    "position": [
+      31.876272201538086,
+      -15.268661499023438,
+      -1.9831441640853882
+    ]
+  },
+  {
+    "check": "ghost_ascends_stairs_and_pursues_to_ground_floor_capture",
+    "seconds": 7.780651042000001,
+    "position": [
+      35.74466323852539,
+      -19.805561065673828,
+      3.9117636680603027
+    ]
+  },
+  {
+    "check": "done"
+  },
+  {
+    "check": "ghost_ascends_stairs_and_pursues_to_ground_floor_capture",
+    "seconds": 7.784827125000001,
+    "position": [
+      35.74466323852539,
+      -19.805561065673828,
+      3.9117636680603027
+    ]
+  },
+  {
+    "check": "done"
+  },
+  {
+    "check": "ghost_ascends_stairs_and_pursues_to_ground_floor_capture",
+    "seconds": 7.787982916999999,
+    "position": [
+      35.74466323852539,
+      -19.805561065673828,
+      3.9117636680603027
+    ]
+  },
+  {
+    "check": "done"
+  },
+  {
+    "check": "ghost_ascends_stairs_and_pursues_to_ground_floor_capture",
+    "seconds": 7.791069584000001,
+    "position": [
+      35.74466323852539,
+      -19.805561065673828,
+      3.9117636680603027
+    ]
+  },
+  {
+    "check": "done"
+  },
+  {
+    "check": "ghost_ascends_stairs_and_pursues_to_ground_floor_capture",
+    "seconds": 7.7943884589999985,
+    "position": [
+      35.74466323852539,
+      -19.805561065673828,
+      3.9117636680603027
+    ]
+  },
+  {
+    "check": "done"
+  }
+]

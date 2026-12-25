@@ -1,0 +1,32 @@
+[
+  {
+    "check": "wall_blocks_proximity_capture"
+  },
+  {
+    "check": "vertical_separation_blocks_capture"
+  },
+  {
+    "check": "capture_precedes_exit_and_locks_failure",
+    "inventory": [
+      "key",
+      "crowbar"
+    ]
+  },
+  {
+    "check": "capture_presentation_then_failure",
+    "elapsed": 1.0364729169999998,
+    "lens": 23.499242782592773
+  },
+  {
+    "check": "retry_resets_round_poses_lens_and_skips_intro"
+  },
+  {
+    "check": "capture_precedes_room_entry"
+  },
+  {
+    "check": "menu_resets_and_new_start_replays_intro"
+  },
+  {
+    "check": "done"
+  }
+]

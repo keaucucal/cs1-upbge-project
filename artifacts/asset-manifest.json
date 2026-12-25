@@ -1,0 +1,96 @@
+[
+  {
+    "path": "3d建模/鑰匙.blend",
+    "sha256": "bb54378f852f22e0c51dfebff866e48aed8b0076d7d042d7401aaf419f6a8629",
+    "scenes": [
+      "Scene"
+    ],
+    "texts": [
+      "READ_ME_說明"
+    ],
+    "objects": 5,
+    "meshes": 2,
+    "physics_counts": {
+      "STATIC": 5
+    }
+  },
+  {
+    "path": "3d建模/遊戲場景三lab.blend",
+    "sha256": "b2dbae7471c26a5c965c10ebc77efc3fa85af02cba1069cbd8e88ee0f4c78456",
+    "scenes": [
+      "Delta_Classroom_TA_Quest"
+    ],
+    "texts": [
+      "READ_ME_教室與道具說明"
+    ],
+    "objects": 3804,
+    "meshes": 3673,
+    "physics_counts": {
+      "STATIC": 3804
+    }
+  },
+  {
+    "path": "3d建模/遊戲場景2配電室.blend",
+    "sha256": "9cc4d6f395f10f439016524b9642231b4a52caa5175a91ee85d93f768f340259",
+    "scenes": [
+      "Delta_Power_Room"
+    ],
+    "texts": [
+      "READ_ME_配電室場景說明"
+    ],
+    "objects": 1069,
+    "meshes": 936,
+    "physics_counts": {
+      "STATIC": 1069
+    }
+  },
+  {
+    "path": "3d建模/遊戲場景一系辦.blend",
+    "sha256": "c198c883b1490b85b7ecc64775673c3e5b4b35f77c18464bd34f5100d00bc7e0",
+    "scenes": [
+      "Delta_Department_Office"
+    ],
+    "texts": [
+      "READ_ME_場景說明"
+    ],
+    "objects": 2125,
+    "meshes": 2058,
+    "physics_counts": {
+      "STATIC": 2125
+    }
+  },
+  {
+    "path": "3d建模/遊戲場景二配電室.blend",
+    "sha256": "8b87755b7278fed8113ede2680fb55170e42e1292cd65d9d50d4513c27a19016",
+    "scenes": [
+      "Delta_Power_Room"
+    ],
+    "texts": [
+      "READ_ME_配電室場景說明"
+    ],
+    "objects": 1069,
+    "meshes": 936,
+    "physics_counts": {
+      "STATIC": 1069
+    }
+  },
+  {
+    "path": "3D場景/upbge測試/1027/台達場景UPBGE測試.blend",
+    "sha256": "b3438904cebc37f5f8dbccddfc51bbd0775510158694c6029b44f5697d05976b",
+    "scenes": [
+      "Scene"
+    ],
+    "texts": [
+      "apply_v5_local_lighting.py",
+      "character_controller_basic.py",
+      "character_controller_first_person_camera.py",
+      "player_controller.py"
+    ],
+    "objects": 6517,
+    "meshes": 6445,
+    "physics_counts": {
+      "CHARACTER": 1,
+      "STATIC": 6516
+    }
+  }
+]

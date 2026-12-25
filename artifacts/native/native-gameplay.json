@@ -1,0 +1,443 @@
+[
+  {
+    "kind": "ui_start",
+    "phase": "title"
+  },
+  {
+    "kind": "diagnostic_skip",
+    "note": "Fast mode bypasses UI input skip; covered separately"
+  },
+  {
+    "kind": "intro_finished",
+    "phase": "playing"
+  },
+  {
+    "kind": "floor",
+    "room": "delta",
+    "position": [
+      38.0,
+      -16.0,
+      3.330409049987793
+    ],
+    "floor": "Plane_2x2_003__110_"
+  },
+  {
+    "kind": "ray",
+    "identity": "office_door",
+    "room": "delta",
+    "hit": "Office entrance",
+    "passed": true,
+    "distance": 2.7174819175860843
+  },
+  {
+    "kind": "prompt",
+    "identity": "office_door",
+    "text": "E 進入系辦"
+  },
+  {
+    "kind": "transition_floor",
+    "scene": "office",
+    "spawn": "office_inside",
+    "position": [
+      118.5999984741211,
+      0.8999999761581421,
+      0.43864232301712036
+    ],
+    "floor": "office::Floor foundation"
+  },
+  {
+    "kind": "floor",
+    "room": "office",
+    "position": [
+      121.80000305175781,
+      0.75,
+      0.34040918946266174
+    ],
+    "floor": "office::Floor foundation"
+  },
+  {
+    "kind": "ray",
+    "identity": "key",
+    "room": "office",
+    "hit": "key interaction hitbox",
+    "passed": true,
+    "distance": 1.4056518183126288
+  },
+  {
+    "kind": "prompt",
+    "identity": "key",
+    "text": "E 拾取鑰匙"
+  },
+  {
+    "kind": "transition_floor",
+    "scene": "office",
+    "spawn": "office_inside",
+    "position": [
+      121.80000305175781,
+      0.75,
+      0.34040918946266174
+    ],
+    "floor": "office::Floor foundation"
+  },
+  {
+    "kind": "floor",
+    "room": "office",
+    "position": [
+      119.1500015258789,
+      4.300000190734863,
+      0.3404090702533722
+    ],
+    "floor": "office::Floor foundation"
+  },
+  {
+    "kind": "ray",
+    "identity": "crowbar",
+    "room": "office",
+    "hit": "crowbar interaction hitbox",
+    "passed": true,
+    "distance": 0.7402045152180001
+  },
+  {
+    "kind": "prompt",
+    "identity": "crowbar",
+    "text": "E 拾取撬棍"
+  },
+  {
+    "kind": "transition_floor",
+    "scene": "office",
+    "spawn": "office_inside",
+    "position": [
+      119.1500015258789,
+      4.300000190734863,
+      0.3404090702533722
+    ],
+    "floor": "office::Floor foundation"
+  },
+  {
+    "kind": "floor",
+    "room": "office",
+    "position": [
+      118.5999984741211,
+      0.8999999761581421,
+      0.34040915966033936
+    ],
+    "floor": "office::Floor foundation"
+  },
+  {
+    "kind": "ray",
+    "identity": "room_return",
+    "room": "office",
+    "hit": "office::Door solid leaf",
+    "passed": true,
+    "distance": 1.0117208427767483
+  },
+  {
+    "kind": "prompt",
+    "identity": "room_return",
+    "text": "E 返回台達"
+  },
+  {
+    "kind": "transition_floor",
+    "scene": "delta",
+    "spawn": "office_door_outside",
+    "position": [
+      38.0,
+      -16.0,
+      3.381747007369995
+    ],
+    "floor": "Plane_2x2_003__110_"
+  },
+  {
+    "kind": "floor",
+    "room": "delta",
+    "position": [
+      42.0,
+      -16.0,
+      3.330408811569214
+    ],
+    "floor": "Plane_2x2_003__111_"
+  },
+  {
+    "kind": "ray",
+    "identity": "power_door",
+    "room": "delta",
+    "hit": "Power room entrance",
+    "passed": true,
+    "distance": 2.0963565593413604
+  },
+  {
+    "kind": "prompt",
+    "identity": "power_door",
+    "text": "E 進入配電室"
+  },
+  {
+    "kind": "transition_floor",
+    "scene": "power",
+    "spawn": "power_inside",
+    "position": [
+      158.8000030517578,
+      0.8500000238418579,
+      0.4373300075531006
+    ],
+    "floor": "power::Concrete floor"
+  },
+  {
+    "kind": "floor",
+    "room": "power",
+    "position": [
+      158.8000030517578,
+      2.25,
+      0.3404091000556946
+    ],
+    "floor": "power::Concrete floor"
+  },
+  {
+    "kind": "ray",
+    "identity": "power_panel",
+    "room": "power",
+    "hit": "power::Closed switchboard door",
+    "passed": true,
+    "distance": 0.857900959241463
+  },
+  {
+    "kind": "prompt",
+    "identity": "power_panel",
+    "text": "E 操作配電箱恢復供電"
+  },
+  {
+    "kind": "transition_floor",
+    "scene": "power",
+    "spawn": "power_inside",
+    "position": [
+      158.8000030517578,
+      2.25,
+      0.3404091000556946
+    ],
+    "floor": "power::Concrete floor"
+  },
+  {
+    "kind": "floor",
+    "room": "power",
+    "position": [
+      158.8000030517578,
+      0.8500000238418579,
+      0.34040915966033936
+    ],
+    "floor": "power::Concrete floor"
+  },
+  {
+    "kind": "ray",
+    "identity": "room_return",
+    "room": "power",
+    "hit": "power::Steel entrance door",
+    "passed": true,
+    "distance": 1.2163758608760673
+  },
+  {
+    "kind": "prompt",
+    "identity": "room_return",
+    "text": "E 返回台達"
+  },
+  {
+    "kind": "transition_floor",
+    "scene": "delta",
+    "spawn": "power_door_outside",
+    "position": [
+      42.0,
+      -16.0,
+      3.445424795150757
+    ],
+    "floor": "Plane_2x2_003__111_"
+  },
+  {
+    "kind": "floor",
+    "room": "delta",
+    "position": [
+      45.0,
+      -16.0,
+      3.330408811569214
+    ],
+    "floor": "Plane_2x2_003__112_"
+  },
+  {
+    "kind": "ray",
+    "identity": "lab_door",
+    "room": "delta",
+    "hit": "Lab entrance barricade",
+    "passed": true,
+    "distance": 1.928499829291548
+  },
+  {
+    "kind": "prompt",
+    "identity": "lab_door",
+    "text": "E 用撬棍開啟實驗室"
+  },
+  {
+    "kind": "transition_floor",
+    "scene": "lab",
+    "spawn": "lab_inside",
+    "position": [
+      198.3000030517578,
+      0.800000011920929,
+      0.4360372722148895
+    ],
+    "floor": "lab::Foundation slab"
+  },
+  {
+    "kind": "floor",
+    "room": "lab",
+    "position": [
+      198.3000030517578,
+      0.800000011920929,
+      0.34040915966033936
+    ],
+    "floor": "lab::Foundation slab"
+  },
+  {
+    "kind": "ray",
+    "identity": "usb",
+    "room": "lab",
+    "hit": "lab::Quest_TA_USB",
+    "passed": true,
+    "distance": 1.1495611571486255
+  },
+  {
+    "kind": "prompt",
+    "identity": "usb",
+    "text": "E 拾取 USB"
+  },
+  {
+    "kind": "transition_floor",
+    "scene": "lab",
+    "spawn": "lab_inside",
+    "position": [
+      198.3000030517578,
+      0.800000011920929,
+      0.34040915966033936
+    ],
+    "floor": "lab::Foundation slab"
+  },
+  {
+    "kind": "floor",
+    "room": "lab",
+    "position": [
+      200.9499969482422,
+      1.0,
+      0.34040915966033936
+    ],
+    "floor": "lab::Foundation slab"
+  },
+  {
+    "kind": "ray",
+    "identity": "computer",
+    "room": "lab",
+    "hit": "Computer USB interaction panel",
+    "passed": true,
+    "distance": 1.2386685060679643
+  },
+  {
+    "kind": "prompt",
+    "identity": "computer",
+    "text": "E 插入 USB 解除出口門禁"
+  },
+  {
+    "kind": "transition_floor",
+    "scene": "lab",
+    "spawn": "lab_inside",
+    "position": [
+      200.9499969482422,
+      1.0,
+      0.34040915966033936
+    ],
+    "floor": "lab::Foundation slab"
+  },
+  {
+    "kind": "floor",
+    "room": "lab",
+    "position": [
+      198.3000030517578,
+      0.800000011920929,
+      0.34040915966033936
+    ],
+    "floor": "lab::Foundation slab"
+  },
+  {
+    "kind": "ray",
+    "identity": "room_return",
+    "room": "lab",
+    "hit": "lab::Closed classroom door",
+    "passed": true,
+    "distance": 0.9662085313152073
+  },
+  {
+    "kind": "prompt",
+    "identity": "room_return",
+    "text": "E 返回台達"
+  },
+  {
+    "kind": "transition_floor",
+    "scene": "delta",
+    "spawn": "lab_door_outside",
+    "position": [
+      45.0,
+      -16.0,
+      3.4418976306915283
+    ],
+    "floor": "Plane_2x2_003__112_"
+  },
+  {
+    "kind": "floor",
+    "room": "delta",
+    "position": [
+      33.0,
+      -20.0,
+      3.330408811569214
+    ],
+    "floor": "Plane_2x2_003__38_"
+  },
+  {
+    "kind": "ray",
+    "identity": "exit",
+    "room": "delta",
+    "hit": "Designated escape exit",
+    "passed": true,
+    "distance": 1.9155765580485182
+  },
+  {
+    "kind": "prompt",
+    "identity": "exit",
+    "text": "E 從指定出口逃脫"
+  },
+  {
+    "kind": "transition_floor",
+    "scene": "delta",
+    "spawn": "lab_door_outside",
+    "position": [
+      33.0,
+      -20.0,
+      3.330408811569214
+    ],
+    "floor": "Plane_2x2_003__38_"
+  },
+  {
+    "kind": "done",
+    "view": {
+      "scene": "delta",
+      "spawn": "lab_door_outside",
+      "inventory": [
+        "key",
+        "crowbar"
+      ],
+      "available_pickups": [],
+      "objective": "返回台達指定出口逃脫",
+      "message": "逃脫成功",
+      "power_unlocked": true,
+      "power_on": true,
+      "lab_open": true,
+      "usb": "inserted",
+      "exit_unlocked": true,
+      "outcome": "success"
+    },
+    "phase": "success"
+  }
+]
