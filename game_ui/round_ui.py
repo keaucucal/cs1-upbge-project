@@ -106,13 +106,15 @@ VOLUME_ROWS = ('vol_mute', 'vol_test', 'vol_close')
 
 GHOST_SPEED_DEFAULT = 4.6
 # Label, pursuit speed (m/s), minimum pursuit per blink (seconds).
+STORY_LEVEL = 0
 DIFFICULTIES = (
+    ('故事', 3.5, .24),
     ('簡單', 3.5, .24),
     ('普通', GHOST_SPEED_DEFAULT, .36),
     ('困難', 5.2, .46),
     ('惡夢', 6.0, .58),
 )
-DIFFICULTY_ROWS = tuple((112, 237 + i*84, 390, 72) for i in range(len(DIFFICULTIES)))
+DIFFICULTY_ROWS = tuple((112, 224 + i*80, 390, 72) for i in range(len(DIFFICULTIES)))
 
 
 def is_playing(scene):
@@ -173,12 +175,17 @@ def play_sfx(scene, key):
 
 
 def begin_capture(scene, force=False):
-    """Lock failure now; the capture camera is presentation after the result."""
-    if not force and not is_playing(scene):
-        return False
-    if not escape_runtime.get_round().finish(FAILURE):
-        return False
+    """Story mode shares the scare animation without ending the round."""
     owner = scene.objects[UI_NAME]
+    if owner.get(PHASE) == CAPTURE or (not force and not is_playing(scene)):
+        return False
+    game = escape_runtime.get_round()
+    if owner.get('story_mode'):
+        if game.outcome is not None or game.ghost_dismissed:
+            return False
+        escape_runtime.save_scare_pose(scene)
+    elif not game.finish(FAILURE):
+        return False
     owner[PHASE] = CAPTURE
     owner['capture_started'] = bge.logic.getRealTime()
     scene.objects[PLAYER_NAME].suspendPhysics()
@@ -304,7 +311,7 @@ class RoundUI(bge.types.KX_PythonComponent):
         self.audio = round_audio.RoundAudio(audio_path, bge.logic.getRealTime)
         self.volume_menu_open = False
         self.dragging_volume = False
-        self._set_level(bge.logic.globalDict.get('delta_difficulty', 1))
+        self._set_level(bge.logic.globalDict.get('delta_difficulty', 2))
         self.difficulty_menu_open = False
         if hasattr(self.scene, 'onRemove'):
             self.scene.onRemove.append(self.close_camera)
@@ -614,6 +621,7 @@ class RoundUI(bge.types.KX_PythonComponent):
 
     def _set_level(self, level):
         self.level = level
+        self.object['story_mode'] = level == STORY_LEVEL
         self.difficulty_name, self.ghost_speed, _ = DIFFICULTIES[level]
         bge.logic.globalDict['delta_difficulty'] = level
         bge.logic.globalDict['ghost_pursuit_speed'] = self.ghost_speed
@@ -695,7 +703,11 @@ class RoundUI(bge.types.KX_PythonComponent):
             return
         if self.object[PHASE] == CAPTURE:
             if bge.logic.getRealTime() - self.object['capture_started'] >= CAPTURE_SECONDS:
-                self.object[PHASE] = FAILURE
+                if self.object.get('story_mode'):
+                    escape_runtime.recover_from_scare(self.scene)
+                    self.enter_play()
+                else:
+                    self.object[PHASE] = FAILURE
             self.sync_phase()
             return
         phase_before_sync = self.object[PHASE]
@@ -824,6 +836,8 @@ class RoundUI(bge.types.KX_PythonComponent):
                     if res == 'wrong_safe':
                         enter_safe_wrong_dialog(self.scene)
                     elif res == 'wrong_jumpscare':
+                        if self.object.get('story_mode'):
+                            escape_runtime.save_scare_pose(self.scene)
                         now = bge.logic.getRealTime()
                         self.object[PHASE] = EXAM_WRONG
                         self.object['exam_wrong_started'] = now

@@ -12,7 +12,7 @@ for area in bpy.context.screen.areas:
         shading.type = 'MATERIAL'
         shading.use_scene_lights = shading.use_scene_world = True
         shading.use_scene_lights_render = shading.use_scene_world_render = True
-for script in ('game_ui/escape_runtime.py', 'game_ui/field_hud.py', 'game_ui/phone.py', 'game_ui/minimap.py',
+for script in ('game_ui/escape_flow.py', 'game_ui/escape_runtime.py', 'game_ui/field_hud.py', 'game_ui/phone.py', 'game_ui/minimap.py',
                'game_ui/round_audio.py', 'game_ui/round_camera.py', 'game_ui/round_ui.py', 'game_ui/story_art.py',
                'scripts/character_controller_basic.py', 'scripts/character_controller_first_person_camera.py',
                'scripts/ghost_pursuit_controller.py'):

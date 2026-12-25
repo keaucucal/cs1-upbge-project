@@ -79,7 +79,7 @@ inject('round_ui',('    def update(self):\n        self._update_step()', '''    
         if phase == TITLE and self.frames == 5:
             self.activate('difficulty_menu')
         if phase == TITLE and self.frames == 7:
-            assert self.pending_level == 1
+            assert self.pending_level == 2
             bge.render.makeScreenshot(bge.logic.expandPath('//../test-difficulty.png'))
         if phase == TITLE and self.frames == 9:
             self.activate('apply')

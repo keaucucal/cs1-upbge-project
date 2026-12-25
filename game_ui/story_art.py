@@ -114,6 +114,9 @@ class StoryArt:
                 self.quad(x-24, cy-8, 30, 17, texture="marker")
             self.text(name, x+24, cy+11, 31, WHITE if active else (.78,.76,.71,1), display=True)
 
+            if name == "故事":
+                self.text("不會重來，受驚兩次後會長退場", x+108, cy+7, 18, WHITE)
+
     def option(self, rect, label, active, cold=False):
         x, y, w, h = rect
         cy = y + h/2

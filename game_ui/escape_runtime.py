@@ -13,6 +13,7 @@ _prompt = ''
 _toast_text = ''
 _toast_until = 0.0
 _initial_world = None
+_scare_pose = None
 _grace_until = 0.0
 _pause_started = None
 _highlights = None
@@ -274,6 +275,8 @@ def sync_player_camera_from_world(player, camera):
 
 
 def reset(scene):
+    global _scare_pose
+    _scare_pose = None
     global _round, _scene, _prompt, _toast_text, _toast_until, _initial_world, _grace_until, _pause_started
     global _highlights, _active_highlight, _scene_cache, _handheld_objs, _handheld_light, _active_handheld
     global _equip_timer, _bob_phase, _last_update_t
@@ -336,6 +339,39 @@ def reset(scene):
         bge.constraints.getCharacter(player).walkDirection = (0, 0, 0)
     except (AttributeError, TypeError):
         pass
+
+
+def save_scare_pose(scene):
+    """The lab alarm turns the camera and moves the ghost before capture."""
+    global _scare_pose
+    if _scare_pose is not None:
+        return
+    camera = scene.objects['player_camera_firstperson']
+    ghost = scene.objects['Ghost']
+    _scare_pose = (camera.localPosition.copy(), camera.localOrientation.copy(), camera.lens,
+                   ghost.worldPosition.copy(), ghost.worldOrientation.copy())
+
+
+def recover_from_scare(scene):
+    global _scare_pose, _toast_text, _toast_until
+    camera = scene.objects['player_camera_firstperson']
+    ghost = scene.objects['Ghost']
+    camera.localPosition, camera.localOrientation, camera.lens, ghost.worldPosition, ghost.worldOrientation = _scare_pose
+    _scare_pose = None
+    for obj, key in ((camera, '_capture_base_local_pos'), (ghost, '_capture_base_quat')):
+        if key in obj:
+            del obj[key]
+    ghost['capture_timer'] = 0.0
+    ghost['state'] = 'PAUSED'
+    game = get_round()
+    game.survive_scare()
+    if game.ghost_dismissed:
+        set_ghost_dismissed_visual(scene, True)
+        _toast_text = '會長已退場，本局可以安心探索'
+    else:
+        protect_departure()
+        _toast_text = '進度保留，再受驚一次會長就會退場'
+    _toast_until = bge.logic.getRealTime() + 3.0
 
 
 def protect_departure():

@@ -59,6 +59,7 @@ class EscapeRound:
         self.outcome = None
         self.cash = 'absent'
         self.exam_passed = False
+        self.story_scares = 0
         self.ghost_dismissed = False
         self.ghost_dismiss_reason = None
         self.ending = None
@@ -190,6 +191,12 @@ class EscapeRound:
             self.message = '驗證失敗，觸發警報'
             return 'wrong_jumpscare'
         return 'ignored'
+
+    def survive_scare(self):
+        self.story_scares += 1
+        if self.story_scares >= 2:
+            self.ghost_dismissed = True
+            self.ghost_dismiss_reason = 'story'
 
     def complete_negotiation(self) -> bool:
         """Consume held cash stack and permanently dismiss the ghost for this round."""

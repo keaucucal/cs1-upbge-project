@@ -1,8 +1,10 @@
-# Delta Nightmare · v15 恐怖序章驗收版
+# Delta Nightmare · v15 恐怖序章
 
-[下載完整試玩包](https://github.com/keaucucal/cs1-upbge-project/releases/download/v15-story-preview.1/Delta-Nightmare-v15-story-PLAY.zip) · [試玩說明](./試玩說明.md)
+取得完整的 main 分支後，用 UPBGE 0.50 開啟 [遊戲場景](./artifacts/v15-story.blend)，在 3D 視窗按 Z 選 Rendered，再按 P。macOS 也可雙擊「啟動恐怖序章-v15.command」。
 
-請完整解壓縮，用 UPBGE 0.50 開啟 `artifacts/v15-story.blend`，在 3D 視窗按 Z 選 Rendered，再按 P。分支保留開發原始碼，場景及開場影片在上方試玩包內。以下為原整合版文件。
+主選單選「難易度」→「故事」，受驚後可原地繼續，第二次受驚後會長退場。預設難度仍為普通。詳見[試玩說明](./試玩說明.md)。
+
+以下為原整合版文件。
 
 ---
 

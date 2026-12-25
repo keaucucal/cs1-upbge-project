@@ -223,9 +223,9 @@ class OpeningRound(unittest.TestCase):
         self.ui.activate('difficulty_menu')
         self.keys['down'].activated = True
         self.ui.update()
-        self.assertEqual(self.ui.pending_level, 2)
+        self.assertEqual(self.ui.pending_level, 3)
         self.ui.activate('cancel')
-        self.assertEqual(self.ui.level, 1)
+        self.assertEqual(self.ui.level, 2)
         self.assertEqual(self.ui.ghost_speed, 4.6)
         self.ui.activate('difficulty_menu')
         self.ui.update()
@@ -233,7 +233,7 @@ class OpeningRound(unittest.TestCase):
         self.keys['enter'].activated = True
         self.ui.update()
         self.assertFalse(self.ui.difficulty_menu_open)
-        self.assertEqual(self.ui.level, 2)
+        self.assertEqual(self.ui.level, 3)
         self.assertEqual(self.bge.logic.globalDict['ghost_pursuit_speed'], 5.2)
         self.assertEqual(self.owner['round_phase'], 'title')
 
@@ -244,7 +244,7 @@ class OpeningRound(unittest.TestCase):
         mouse.position = (.85, .5)
         self.ui.update()
         self.assertFalse(self.ui.difficulty_menu_open)
-        self.assertEqual(self.ui.level, 1)
+        self.assertEqual(self.ui.level, 2)
         for index, (x, y, w, h) in enumerate(self.ui_module.DIFFICULTY_ROWS):
             self.ui.activate('difficulty_menu')
             mouse.position = ((x+w/2)/1280, (y+h/2)/720)
@@ -254,6 +254,65 @@ class OpeningRound(unittest.TestCase):
             self.assertEqual(self.owner['round_phase'], 'title')
         self.assertEqual(self.ui.difficulty_name, '惡夢')
         self.assertEqual(self.ui.ghost_speed, 6.)
+
+    def test_story_scares_preserve_progress_then_dismiss_until_reset(self):
+        import escape_runtime as runtime
+        self.ui._set_level(0)
+        self.ui.enter_play()
+        self.ui.sync_phase()
+        game = runtime.get_round()
+        game.power_on = True
+        camera = self.scene.active_camera
+        camera.localPosition = Vector()
+        camera.localOrientation = Vector()
+        self.ghost.worldOrientation = Vector()
+        self.ghost.worldPosition = self.player.worldPosition.copy()
+        for count in (1, 2):
+            self.assertTrue(runtime.check_capture(self.scene))
+            self.assertFalse(runtime.check_capture(self.scene))
+            self.ui.update()
+            self.assertTrue(self.player.suspended)
+            camera.lens = 70
+            self.clock += 1.3
+            self.ui.update()
+            self.assertEqual(camera.lens, 16.5)
+            self.assertFalse(self.player.suspended)
+            self.assertEqual(game.story_scares, count)
+            self.assertTrue(game.power_on)
+            self.assertIsNone(game.outcome)
+            self.assertFalse(runtime.check_capture(self.scene))
+            self.clock += 2.1
+        self.assertFalse(runtime.check_capture(self.scene))
+        self.assertTrue(game.ghost_dismissed)
+        self.assertFalse(game.exit_unlocked)
+        self.ui.activate('menu')
+        self.assertEqual(runtime.get_round().story_scares, 0)
+        self.assertFalse(runtime.get_round().ghost_dismissed)
+
+    def test_story_lab_scare_restores_ghost_and_allows_exam_retry(self):
+        import escape_runtime as runtime
+        self.ui._set_level(0)
+        self.ui.enter_play()
+        self.ui.sync_phase()
+        game = runtime.get_round()
+        game.scene = 'lab'
+        camera = self.scene.active_camera
+        camera.localPosition = Vector()
+        camera.localOrientation = Vector((1, 2, 3))
+        self.ghost.worldOrientation = Vector()
+        self.assertEqual(game.submit_exam('YES'), 'wrong_jumpscare')
+        runtime.save_scare_pose(self.scene)
+        camera.localOrientation = Vector()
+        self.owner['round_phase'] = 'exam_wrong'
+        self.ui._trigger_lab_exam_jumpscare()
+        self.ui.update()
+        self.clock += 1.3
+        self.ui.update()
+        self.assertEqual(camera.localOrientation.xyz, (1, 2, 3))
+        self.assertEqual(self.ghost.worldPosition.xyz, (20, 0, 0))
+        self.assertEqual(game.story_scares, 1)
+        self.assertFalse(game.exit_unlocked)
+        self.assertEqual(game.submit_exam('NO'), 'passed')
 
     def test_each_difficulty_blink_timing(self):
         import round_camera
